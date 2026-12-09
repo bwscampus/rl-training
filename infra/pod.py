@@ -13,9 +13,12 @@
 The GPU is M0_GPU (default H100 SXM; "NVIDIA H200" is the fallback when no data
 center has H100 stock, but its timing is not comparable to the paper's).
 
-exec and run forward WANDB_*, R2_* and RUNPOD_API_KEY (plus RUNPOD_POD_ID, for
-m0.sh all's self-termination) from this environment to that one command, so no
-secret is stored in the pod's configuration or on its volume.
+The pod gets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from Runpod secrets of those
+names (`{{ RUNPOD_SECRET_<name> }}`, substituted at boot), and R2_ACCOUNT_ID and
+R2_BUCKET from this environment. exec and run also forward WANDB_*, R2_* and
+RUNPOD_API_KEY (plus RUNPOD_POD_ID, for m0.sh all's self-termination) from this
+environment to that one command. No secret value is stored in the pod's
+configuration or on its volume.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ FORWARD = (
     "RUNPOD_API_KEY",
 )
 JOBS = "/workspace/jobs"
+POD_SECRETS = ("R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 
 
 def call(method: str, path: str, body: dict | None = None, query: dict | None = None):
@@ -121,7 +125,16 @@ def pod_body(name: str, volume_id: str) -> dict:
         "disk": 40,
         "gpu": {"id": GPU, "count": 1, "minCudaVersion": MIN_CUDA},
         "mounts": {"network": [{"volumeId": volume_id, "path": "/workspace"}]},
+        "env": pod_env(),
     }
+
+
+def pod_env(environ=os.environ) -> dict[str, str]:
+    """The pod's own env: R2 keys as references to Runpod secrets of the same name
+    (substituted at boot; never in the pod config), plus the bucket and account."""
+    env = {k: "{{ RUNPOD_SECRET_%s }}" % k for k in POD_SECRETS}
+    env.update({k: environ[k] for k in ("R2_ACCOUNT_ID", "R2_BUCKET") if environ.get(k)})
+    return env
 
 
 def up(a):

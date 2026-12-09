@@ -25,7 +25,17 @@ def test_pod_mounts_the_volume_at_workspace_on_one_gpu():
     body = pod.pod_body("m0", "vol1")
     assert body["mounts"] == {"network": [{"volumeId": "vol1", "path": "/workspace"}]}
     assert body["gpu"]["count"] == 1 and body["gpu"]["id"] == pod.GPU
-    assert "env" not in body
+    assert body["env"]["R2_SECRET_ACCESS_KEY"] == "{{ RUNPOD_SECRET_R2_SECRET_ACCESS_KEY }}"
+
+
+def test_pod_env_references_secrets_and_never_holds_their_values():
+    env = pod.pod_env({"R2_BUCKET": "b", "R2_ACCOUNT_ID": "a", "R2_SECRET_ACCESS_KEY": "real"})
+    assert env == {
+        "R2_ACCESS_KEY_ID": "{{ RUNPOD_SECRET_R2_ACCESS_KEY_ID }}",
+        "R2_SECRET_ACCESS_KEY": "{{ RUNPOD_SECRET_R2_SECRET_ACCESS_KEY }}",
+        "R2_ACCOUNT_ID": "a",
+        "R2_BUCKET": "b",
+    }
 
 
 def test_volume_is_refused_in_a_data_center_without_stock(monkeypatch):

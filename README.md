@@ -63,7 +63,9 @@ R2 holds the durable copy: `supermimic/motions/` and `supermimic/runs/<run>/`, p
 ## Use
 
 ```bash
-export RUNPOD_API_KEY=... R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET=...
+# Once: Runpod secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (the bucket-scoped R2 token's S3 pair);
+# the pod reads them as {{ RUNPOD_SECRET_<name> }}, so their values never sit in the pod config.
+export RUNPOD_API_KEY=... R2_ACCOUNT_ID=... R2_BUCKET=bws-supermimic
 export WANDB_API_KEY=...                          # optional
 python infra/pod.py gpus                          # data centers with an H100 SXM in stock now
 python infra/pod.py volume --dc DC                # once; prints the volume id
