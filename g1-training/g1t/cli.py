@@ -21,7 +21,13 @@ class Command:
         return getattr(importlib.import_module(module), function)(argv)
 
 
-COMMANDS: dict[str, Command] = {}
+COMMANDS: dict[str, Command] = {
+    "bench": Command(("g1t bench SUITE",),
+                     "a suite of g1-lab's tasks on its twin, headless, repeated, scored by the twin; one table "
+                     "(suites/)", "g1t.bench:main"),
+    "trace": Command(("g1t trace compare RUN_A RUN_B | show RUN",),
+                     "how far the twin is from the robot on the same task or routine", "g1t.trace:main"),
+}
 
 
 def usage() -> str:

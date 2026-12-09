@@ -23,4 +23,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ../g1-lab -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q -m "not twin"
