@@ -6,10 +6,10 @@ builds on it instead of reimplementing the paper.
 - Paper: Liao, Shao, Long, Zakka, Horowitz, Abbeel, Sreenath, *SuperMimic: Scaling Humanoid Whole-Body Control
   with One Differentiable World Model*, CoRL 2026, arXiv 2610.28480v3 (19 Nov 2026).
 - Code: https://github.com/HybridRobotics/supermimic at 5fb92297ab4fe3d86629d9f0c635334791bb0d5f (2026-11-21),
-  Apache-2.0. Cited below as \`SM:path:line\` (paths under \`src/supermimic/\`).
+  Apache-2.0. Cited below as `SM:path:line` (paths under `src/supermimic/`).
 - Its simulator framework: https://github.com/HybridRobotics/mjlab_research at
-  379c55e88b1dec73f93943e524a879b2ebbf45c5 (2026-11-20), public, Apache-2.0. Cited below as \`MR:path:line\`
-  (paths under \`src/mjlab/\`).
+  379c55e88b1dec73f93943e524a879b2ebbf45c5 (2026-11-20), public, Apache-2.0. Cited below as `MR:path:line`
+  (paths under `src/mjlab/`).
 
 Goal (Alex, 2026-12-09): train custom G1 whole-body policies on one rented GPU and run them through g1-lab.
 
@@ -35,9 +35,9 @@ SuperMimic trains **one** goal-conditioned tracker over a whole motion library: 
 Results: 3 h on one H100 passes SONIC's return with 25 failed motions, and 9.8 h on two H100s fails none.
 The policy runs on a real G1.
 
-The released code implements all of this as two mjlab tasks, \`SuperMimic-GenCoord-G1\` (the paper's) and
-\`SuperMimic-MaxCoord-G1\` (per-body coordinates, a ControlVAE-style alternative the paper does not report).
-It runs \`train.py\` and \`play.py\` against wandb. **g1t becomes a thin layer around it** (§3):
+The released code implements all of this as two mjlab tasks, `SuperMimic-GenCoord-G1` (the paper's) and
+`SuperMimic-MaxCoord-G1` (per-body coordinates, a ControlVAE-style alternative the paper does not report).
+It runs `train.py` and `play.py` against wandb. **g1t becomes a thin layer around it** (§3):
 
 - data preparation (BONES-SEED to mjlab npz, the App. E filters)
 - train and eval wrappers (including the App. F failure benchmark, which upstream lacks)
@@ -72,19 +72,19 @@ It runs \`train.py\` and \`play.py\` against wandb. **g1t becomes a thin layer a
 
 ### 1.2 The release does not run the paper's config by default
 
-The defaults in \`SuperMimicRunnerCfg\` (SM:runners/supermimic_runner.py:51-86) and the learner configs differ
+The defaults in `SuperMimicRunnerCfg` (SM:runners/supermimic_runner.py:51-86) and the learner configs differ
 from Table A.5. A g1t run config has to set them explicitly.
 
 | Setting | Code default | Paper / deployable | What g1t passes |
 |---|---|---|---|
-| actor_obs | "rep_state": the actor sees the true sim state, which is **not deployable** | proprio (Table A.1) | \`--runner.actor-obs proprio\` |
-| history_length | 1 | 10 (App. A) | \`--runner.history-length 10\`. Only allowed together with proprio (SM:runners/supermimic_runner.py:119-122) |
-| max_iterations | 1,000,000 | 320,000 (Table A.5) | \`--runner.max-iterations 320000\` |
+| actor_obs | "rep_state": the actor sees the true sim state, which is **not deployable** | proprio (Table A.1) | `--runner.actor-obs proprio` |
+| history_length | 1 | 10 (App. A) | `--runner.history-length 10`. Only allowed together with proprio (SM:runners/supermimic_runner.py:119-122) |
+| max_iterations | 1,000,000 | 320,000 (Table A.5) | `--runner.max-iterations 320000` |
 | LR schedule | none (constant 2e-4) | cosine to 0.03× over 250k | **[Q]** not in the release. Either run constant, or add the schedule upstream as a PR |
 | Optimizer | **Muon** on the hidden Linear weights, fused Adam on the rest (SM:learners/learner_utils.py:13-36) | Adam (Table A.5) | Use the code. Muon needs torch ≥ 2.9, and the lock pins 2.15.0 |
 | World-model precision | bf16 autocast (SM:models.py:96) | TF32 (Fig. 5) | Use the code |
 | Policy learner | ActorCritic (γ 0.99, λ 0.95, β₂ 0.95, clips 1.0 / 0.1) is the default. BPTT-only has γ 1.0 | as the paper | the default |
-| Motion source | a wandb registry, \`supermimic/wandb-registry-motions/lafan_run1_subject5\` (SM:scripts/train.py:30), in the **authors'** org | — | \`--motion-file <packed dir or glob>\` (SM:scripts/train.py:61-70) |
+| Motion source | a wandb registry, `supermimic/wandb-registry-motions/lafan_run1_subject5` (SM:scripts/train.py:30), in the **authors'** org | — | `--motion-file <packed dir or glob>` (SM:scripts/train.py:61-70) |
 
 **[Q] Q1. Which exact flags produced the paper's runs.** The repo has no preset for them. Ask in an issue on
 HybridRobotics/supermimic (it is public). Until then, the table above is our reconstruction.
@@ -92,12 +92,12 @@ HybridRobotics/supermimic (it is public). Until then, the table above is our rec
 ### 1.3 Gaps that are still real
 
 1. **The App. E filters and the BONES-SEED converter.** Neither repo mentions BONES-SEED. mjlab's
-   \`csv_to_npz\` reads Unitree's LAFAN CSV layout: base position(3), base quaternion xyzw(4), 29 joints, at
+   `csv_to_npz` reads Unitree's LAFAN CSV layout: base position(3), base quaternion xyzw(4), 29 joints, at
    30 fps by default (MR:scripts/csv_to_npz.py:45-70, 163-167). **[Q]** BONES-SEED's g1/csv column layout and
    frame rate (the dataset card says 120 fps). **[Q]** The full keyword list of the name filter (paper App. E
    names only examples) and the gate thresholds of the "floating feet" rule. These go into g1t (§3.2).
-2. **The App. F failure benchmark.** \`scripts/benchmark.py\` measures speed only (SM:scripts/benchmark.py:1),
-   and \`play.py\` is a viewer (SM:scripts/play.py). g1t eval implements App. F: every clip from frame 0, friction
+2. **The App. F failure benchmark.** `scripts/benchmark.py` measures speed only (SM:scripts/benchmark.py:1),
+   and `play.py` is a viewer (SM:scripts/play.py). g1t eval implements App. F: every clip from frame 0, friction
    1.0, no DR or noise, failure = the training termination, and counts per Table A.8 group.
 3. **LR schedule and paper flags** (§1.2).
 4. **Deploying a windowed goal.** The exported ONNX takes (obs, time_step) and returns the action plus the
@@ -121,7 +121,7 @@ HybridRobotics/supermimic (it is public). Until then, the table above is our rec
 | mujoco-warp | 4.0.1 (uv.lock) | Apache-2.0 | the simulator (paper §4) |
 | torch | 2.15.0 (uv.lock) | BSD-3 | training (Muon needs ≥ 2.9) |
 | rsl-rl-lib, wandb, onnx | 5.5.2, 0.24.2, 1.20.1 (uv.lock) | BSD-3, MIT, Apache-2.0 | normalizers, logging and checkpoints, export |
-| Python | **3.13 only** (\`requires-python = ">=3.13,<3.14"\`) | — | g1-lab (>=3.10) and g1-training (>=3.10) both install into it |
+| Python | **3.13 only** (`requires-python = ">=3.13,<3.14"`) | — | g1-lab (>=3.10) and g1-training (>=3.10) both install into it |
 | BONES-SEED (huggingface bones-studio/seed) | a dataset manifest hash recorded per run | BONES-SEED Dataset License, **Academic User** (§2.2) | the full library |
 | LAFAN1, Unitree's G1 retarget (HF lvhaidong/LAFAN1_Retargeting_Dataset) | manifest hash | CC BY-NC-ND 4.0 | M0's library: 40 clips, 2.45 h, already in csv_to_npz's format |
 | GMR (General Motion Retargeting) | later | MIT | retargets Alex's own clips (M5) |
@@ -132,23 +132,23 @@ mjlab_research is mujocolab/mjlab at **55182f0** ("Score tracking body velocitie
 (#1274)", 2026-11-19) plus three commits by Qiayuan Liao, 2026-11-20 (+1158/−359 lines over 20 files). Upstream
 mjlab has added 4 commits since.
 
-1. **4524fe2 "Load multi-clip motions and compute tracked bodies with forward kinematics."** \`MotionLoader\` takes a
-   file, a glob or a packed directory of clips (\`motion_ends\` marks clip boundaries). Body poses come from a
-   new \`utils/forward_kinematics.py\` at load time instead of being stored, so a packed clip holds only root
+1. **4524fe2 "Load multi-clip motions and compute tracked bodies with forward kinematics."** `MotionLoader` takes a
+   file, a glob or a packed directory of clips (`motion_ends` marks clip boundaries). Body poses come from a
+   new `utils/forward_kinematics.py` at load time instead of being stored, so a packed clip holds only root
    pose and velocities, q and q̇: 71 floats per frame (MR:tasks/tracking/mdp/commands.py:40-46). Also adds
-   \`scripts/pack_motions.py\` and rewrites \`csv_to_npz.py\`. Each episode tracks one clip and times out at its
+   `scripts/pack_motions.py` and rewrites `csv_to_npz.py`. Each episode tracks one clip and times out at its
    last frame. A multi-clip ONNX holds no motion.
 2. **2cf7313 "Sample resets from an external distribution in 0.2 s bins."** Adds
-   \`sampling_mode="external"\` and \`set_sampling_distribution\`, which SuperMimic's ReturnSampler drives
+   `sampling_mode="external"` and `set_sampling_distribution`, which SuperMimic's ReturnSampler drives
    (SM:scripts/train.py:81-83; MR:tasks/tracking/mdp/commands.py:213, 404-426).
 3. **379c55e "Add ghost entities and ghost bodies to the debug visualizers."** Viewer only.
 
-**[A]** Pin mjlab_research, not mjlab: supermimic's \`pyproject.toml\` resolves \`mjlab\` from
-\`../mjlab_research\` (\`[tool.uv.sources]\`). Watch for these changes landing in mjlab upstream and switch
+**[A]** Pin mjlab_research, not mjlab: supermimic's `pyproject.toml` resolves `mjlab` from
+`../mjlab_research` (`[tool.uv.sources]`). Watch for these changes landing in mjlab upstream and switch
 when they do.
 
-How to pin: use **sibling checkouts at fixed SHAs**, recorded in \`g1-training/upstream.json\`
-(\`{"supermimic": {"url", "sha"}, "mjlab_research": {"url", "sha"}}\`). The bootstrap (§3.4) clones them
+How to pin: use **sibling checkouts at fixed SHAs**, recorded in `g1-training/upstream.json`
+(`{"supermimic": {"url", "sha"}, "mjlab_research": {"url", "sha"}}`). The bootstrap (§3.4) clones them
 next to rl-training and g1-lab. Why not the alternatives:
 - Git submodules would put them inside rl-training, while supermimic expects mjlab_research as its sibling.
 - A pip git dependency would bypass upstream's uv.lock.
@@ -168,58 +168,59 @@ Bumping a pin is a PR that changes upstream.json and re-runs M0's acceptance.
   high-risk use. Attribution is required: "Motion Data by Bones Studio".
 - **rl-training is a public repo.** Never commit any of these to it, or put them anywhere public:
   - BONES-SEED files, converted npz/npy, or packed directories
-  - ONNX files with a baked clip, or policy folders containing \`motions/\`
+  - ONNX files with a baked clip, or policy folders containing `motions/`
   - wandb runs that log motion artifacts to a **public** project
-  - **[A]** a CI check that fails on any \`.npz/.npy/.csv/.onnx\` over 100 kB
-  - **[A]** \`.gitignore\` entries for \`data/\` and \`policies/*/motions/\`
+  - **[A]** a CI check that fails on any `.npz/.npy/.csv/.onnx` over 100 kB
+  - **[A]** `.gitignore` entries for `data/`, `policies/*/motion.npz` and `policies/*/policy.onnx` (the §4.1
+    layout). Only `policy.json` of a policy folder is ever tracked
 - LAFAN1 (CC BY-NC-ND) is non-commercial with no derivatives. Retargets and converted clips are derivatives,
   so they get the same private storage.
 
 ## 3. g1t: a thin layer
 
-g1t never reimplements the algorithm. Its GPU-side modules import \`supermimic\` and \`mjlab\` and run only in
-upstream's uv environment on the GPU box. The CPU-side modules and CI stay as they are (\`pytest -m "not twin"\`,
-plus a new \`gpu\` marker that is skipped on CPU). New \`COMMANDS\` entries, settings in JSON files, no new flags
+g1t never reimplements the algorithm. Its GPU-side modules import `supermimic` and `mjlab` and run only in
+upstream's uv environment on the GPU box. The CPU-side modules and CI stay as they are (`pytest -m "not twin"`,
+plus a new `gpu` marker that is skipped on CPU). New `COMMANDS` entries, settings in JSON files, no new flags
 beyond the arguments:
 
 | Command | What it does | Runs on |
 |---|---|---|
-| \`g1t data bones|lafan [--out DIR]\` | Download (HF_TOKEN) → convert to csv_to_npz's layout (map BONES-SEED columns, xyzw quaternion, resample 120 → 50 Hz via \`input_fps\`) → \`csv_to_npz\` per clip → App. E name and feasibility filters → \`pack_motions\` → a manifest (clip list, counts per filter stage, sha256) | GPU box. **[A]** CPU MuJoCo works for the FK, but a box has more cores |
-| \`g1t train CONFIG\` | Read \`configs/supermimic/<name>.json\` (task id, the §1.2 overrides, num_envs, motion set, wandb project), check that upstream.json's SHAs are checked out, then exec upstream \`src/supermimic/scripts/train.py\` with \`--motion-file\` pointing at the local packed set. Checkpoints go to wandb (upstream's own path, SM:runners/supermimic_runner.py:650-677) | GPU |
-| \`g1t eval RUN [SET]\` | App. F benchmark on a wandb run (world_model.pt, actor.pt): normalized return, failures per group, a JSON report | GPU |
-| \`g1t export RUN CLIP...\` | For each clip, build the env with that one clip and call upstream \`export_actor_as_onnx\`. This is needed because multi-library runs above 15k frames skip export (SM:runners/supermimic_runner.py:665-669). Writes g1-lab's policy folder (§4.1) and checks torch against onnxruntime to 1e-5 | GPU or CPU |
-| \`g1t sync push|pull PATH\` | One storage interface (§3.3) for motion sets and policy folders | any |
-| \`g1t bench SUITE\` (existing) | Now also runs policy routines on g1-lab's twin (M3) | CPU |
+| `g1t data bones` or `g1t data lafan` | Download (HF_TOKEN) → convert to csv_to_npz's layout (map BONES-SEED columns, xyzw quaternion, resample 120 → 50 Hz via `input_fps`) → `csv_to_npz` per clip → App. E name and feasibility filters → `pack_motions` → a manifest (clip list, counts per filter stage, sha256) | GPU box. **[A]** CPU MuJoCo works for the FK, but a box has more cores |
+| `g1t train CONFIG` | Read `configs/supermimic/<name>.json` (task id, the §1.2 overrides, num_envs, motion set, wandb project), check that upstream.json's SHAs are checked out, then exec upstream `src/supermimic/scripts/train.py` with `--motion-file` pointing at the local packed set. Checkpoints go to wandb (upstream's own path, SM:runners/supermimic_runner.py:650-677) | GPU |
+| `g1t eval RUN [SET]` | App. F benchmark on a wandb run (world_model.pt, actor.pt): normalized return, failures per group, a JSON report | GPU |
+| `g1t export RUN CLIP...` | For each clip, build the env with that one clip and call upstream `export_actor_as_onnx`. This is needed because multi-library runs above 15k frames skip export (SM:runners/supermimic_runner.py:665-669). Writes g1-lab's policy folder (§4.1) and checks torch against onnxruntime to 1e-5 | GPU or CPU |
+| `g1t sync push PATH` or `g1t sync pull PATH` | One storage interface (§3.3) for motion sets and policy folders | any |
+| `g1t bench SUITE` (existing) | Now also runs policy routines on g1-lab's twin (M3) | CPU |
 
 ### 3.1 Run configs (files, not flags)
 
-Under \`g1-training/configs/supermimic/\`:
-- \`m0_lafan1.json\`
-- \`m2_bones_full.json\`
-- \`m2_bones_full_2gpu.json\`
+Under `g1-training/configs/supermimic/`:
+- `m0_lafan1.json`
+- `m2_bones_full.json`
+- `m2_bones_full_2gpu.json`
 
-Each fixes: task \`SuperMimic-GenCoord-G1\`; \`actor_obs\` proprio; \`history_length\` 10; \`max_iterations\`;
-\`num_envs\` 4096; the motion set name and its manifest hash; the wandb project (**private**).
+Each fixes: task `SuperMimic-GenCoord-G1`; `actor_obs` proprio; `history_length` 10; `max_iterations`;
+`num_envs` 4096; the motion set name and its manifest hash; the wandb project (**private**).
 
 ### 3.2 Data layout
 
-Local: \`$G1T_DATA\` (from \`.env\`, never inside the repo).
+Local: `$G1T_DATA` (from `.env`, never inside the repo).
 
-Remote: \`motions/<set>/<manifest-sha>/packed/\` and \`policies/<name>/<version>/\`.
+Remote: `motions/<set>/<manifest-sha>/packed/` and `policies/<name>/<version>/`.
 
 Size: a packed BONES-SEED set at 50 Hz is about 47.6 M frames × 71 float32 ≈ **13.5 GB** (MR:tasks/tracking/mdp/commands.py:40-46).
 The raw G1 CSVs are smaller than the 114 GB full HF dataset (BVH included). **[Q]** Measure the exact size at M1.
 
 ### 3.3 Storage: one interface, provider still open (§7)
 
-\`g1t/storage.py\` defines \`Store\` with \`put(local, key)\`, \`get(key, local)\`, \`ls(prefix)\` and \`exists(key)\`.
-The backend is chosen by \`G1T_STORE\` in \`.env\`:
-- \`s3\`: any S3-compatible endpoint (R2, AWS S3, GCS interop, Backblaze) through boto3, with
-  \`G1T_S3_ENDPOINT\`, \`G1T_S3_BUCKET\`, \`G1T_S3_ACCESS_KEY_ID\` and \`G1T_S3_SECRET_ACCESS_KEY\`.
-- \`git-lfs\`: a private repo.
+`g1t/storage.py` defines `Store` with `put(local, key)`, `get(key, local)`, `ls(prefix)` and `exists(key)`.
+The backend is chosen by `G1T_STORE` in `.env`:
+- `s3`: any S3-compatible endpoint (R2, AWS S3, GCS interop, Backblaze) through boto3, with
+  `G1T_S3_ENDPOINT`, `G1T_S3_BUCKET`, `G1T_S3_ACCESS_KEY_ID` and `G1T_S3_SECRET_ACCESS_KEY`.
+- `git-lfs`: a private repo.
 
-Checkpoints stay on wandb whatever the store is, because upstream reads and writes them there (\`WANDB_API_KEY\`,
-\`WANDB_ENTITY\`).
+Checkpoints stay on wandb whatever the store is, because upstream reads and writes them there (`WANDB_API_KEY`,
+`WANDB_ENTITY`).
 
 Options, for about 15 GB of motion sets plus policies, pulled fresh by every rented box (say 20 boxes/month ≈ 300 GB
 egress):
@@ -233,41 +234,41 @@ egress):
 | wandb artifacts only | depends on the wandb plan | wandb's | **[Q]** plan quota | lowest: already a dependency | Upstream already pulls motions from a registry (SM:scripts/train.py:30). The licence is fine only in a private project |
 
 Recommendation: **R2 for motion sets and policy folders, wandb (a private project) for checkpoints.** It is the
-cheapest here and works through the same S3 interface as AWS or GCS, so switching later is a \`.env\` change.
+cheapest here and works through the same S3 interface as AWS or GCS, so switching later is a `.env` change.
 
 ### 3.4 One box bootstrap, provider swappable
 
 Two scripts:
 
-\`g1-training/scripts/box/bootstrap.sh\` runs **on** any fresh Ubuntu + CUDA box, provider-agnostic, idempotent:
-1. Install uv and git-lfs. Check \`nvidia-smi\`.
+`g1-training/scripts/box/bootstrap.sh` runs **on** any fresh Ubuntu + CUDA box, provider-agnostic, idempotent:
+1. Install uv and git-lfs. Check `nvidia-smi`.
 2. Clone rl-training, g1-lab, and supermimic + mjlab_research at the upstream.json SHAs, all as siblings.
-3. \`uv sync --locked\` in supermimic (Python 3.13). Then \`uv pip install -e ../g1-lab -e ../rl-training/g1-training[train]\`
+3. `uv sync --locked` in supermimic (Python 3.13). Then `uv pip install -e ../g1-lab -e ../rl-training/g1-training[train]`
    into the same venv.
-4. Write \`.env\` from the variables the launcher passes. Never commit or log it.
-5. \`g1t sync pull motions/<set>\`, or \`g1t data ...\` if the set is missing remotely.
-6. A smoke test: 200 iterations of the run config. Upstream's own tests: \`uv run pytest\` in supermimic.
-7. \`g1t train CONFIG\` in tmux, then \`g1t eval\`, \`g1t export\` and \`g1t sync push policies/...\`.
+4. Write `.env` from the variables the launcher passes. Never commit or log it.
+5. `g1t sync pull motions/<set>`, or `g1t data ...` if the set is missing remotely.
+6. A smoke test: 200 iterations of the run config. Upstream's own tests: `uv run pytest` in supermimic.
+7. `g1t train CONFIG` in tmux, then `g1t eval`, `g1t export` and `g1t sync push policies/...`.
 8. Write a DONE marker with the wandb run path.
 
-\`g1-training/scripts/box/launch.py\` runs **from** Alex's machine. It is the only provider-specific part, one
-small adapter per provider with \`create(gpu, image) → host\`, \`ssh(host)\` and \`destroy(host)\`:
+`g1-training/scripts/box/launch.py` runs **from** Alex's machine. It is the only provider-specific part, one
+small adapter per provider with `create(gpu, image) → host`, `ssh(host)` and `destroy(host)`:
 - It creates the box, copies the needed env vars over SSH, runs bootstrap.sh and tails the log.
 - It **always destroys the box**: when the DONE marker appears, on failure, and after a hard wall-clock cap
-  (\`box_max_hours\` in the run config). This prevents idle billing.
-- Adapters: Lambda (Cloud API, \`LAMBDA_API_KEY\`), RunPod (REST/GraphQL, \`RUNPOD_API_KEY\`), and Vast.ai
-  (\`VAST_API_KEY\`). Each is one file.
+  (`box_max_hours` in the run config). This prevents idle billing.
+- Adapters: Lambda (Cloud API, `LAMBDA_API_KEY`), RunPod (REST/GraphQL, `RUNPOD_API_KEY`), and Vast.ai
+  (`VAST_API_KEY`). Each is one file.
 
 ### 3.5 GPU provider options (open, §7)
 
 Prices are on-demand list prices for 1× H100 SXM 80 GB, as indexed on 2026-12-09. Check them at order time.
 
-| Provider | $/H100-h | ≈ cost to M2 (~45 GPU-h) | Integration | Notes |
+| Provider | $/H100-h | ≈ cost to M2 (~25 GPU-h, §5) | Integration | Notes |
 |---|---|---|---|---|
-| Lambda | ~$4.7–5.0 (1× slightly above the 4× $4.69) | ~$220 | easy: Cloud API, Ubuntu + CUDA images, per-minute billing | The paper's numbers are measured on it (paper §4), so timings compare directly. 1× H100 is sometimes sold out |
-| RunPod Secure Cloud | ~$4.39 | ~$200 | easy: API, Docker images | Per-second billing. Pod disks are ephemeral, which suits the pull-fresh design |
-| RunPod Community Cloud | ~$2.69 | ~$120 | easy | Hosts are less reliable |
-| Vast.ai | from $1.73 (typical ~$3.40) | ~$80–150 | medium: marketplace, host quality varies, interruptible offers | Cheapest. Wall-clock is less comparable with the paper |
+| Lambda | ~$4.7–5.0 (1× slightly above the 4× $4.69) | ~$120 | easy: Cloud API, Ubuntu + CUDA images, per-minute billing | The paper's numbers are measured on it (paper §4), so timings compare directly. 1× H100 is sometimes sold out |
+| RunPod Secure Cloud | ~$4.39 | ~$110 | easy: API, Docker images | Per-second billing. Pod disks are ephemeral, which suits the pull-fresh design |
+| RunPod Community Cloud | ~$2.69 | ~$67 | easy | Hosts are less reliable |
+| Vast.ai | from $1.73 (typical ~$3.40) | ~$45–85 | medium: marketplace, host quality varies, interruptible offers | Cheapest. Wall-clock is less comparable with the paper |
 
 Recommendation: **RunPod Secure Cloud** as the default (cheaper than Lambda, reliable, simple API). Use Lambda
 when a run must match the paper's hardware exactly.
@@ -277,22 +278,25 @@ when a run must match the paper's hardware exactly.
 Today g1-lab never drives the legs: rt/arm_sdk only, and the twin **ignores rt/lowcmd** (g1-lab
 g1/twin/bridge.py). Every item below is a separate g1-lab PR that has to land before M3.
 
-### 4.1 Policy folder (produced by \`g1t export\`, read by g1-lab)
+### 4.1 Policy folder (produced by `g1t export`, read by g1-lab)
 
-\`\`\`
+```
 policies/<name>/
   policy.json    schema version; upstream SHAs; wandb run path; joint order (DDS names); kp, kd, α, q⁰ per joint
                  (from the ONNX metadata of mjlab's get_base_metadata, MR:rl/exporter_utils.py:90-104); control_dt 0.02;
                  obs terms and history (10); goal layout (10 frames, stride 5, [q, q̇] + anchor rot6d);
                  anchor body (pelvis); modes; data licence and attribution
-  policy.onnx    upstream's export, opset 18 (SM:runners/exporter.py:49): (obs, time_step) -> (actions, joint_pos,
+  policy.onnx    STORE ONLY (it bakes the clip, §2.2). Upstream's export, opset 18 (SM:runners/exporter.py:49): (obs, time_step) -> (actions, joint_pos,
                  joint_vel, body_pos_w, body_quat_w, body_lin_vel_w, body_ang_vel_w); normalizers inside
-  motion.npz     the clip at 50 Hz in DDS order, for the goal window. BONES-SEED-derived => store only (§2.2)
-\`\`\`
+  motion.npz     STORE ONLY. The clip at 50 Hz in DDS order, for the goal window
+```
 
-### 4.2 How \`g1 run\` steps a policy (proposed)
+`g1t export` writes the folder under `$G1T_DATA/policies/` and pushes it to the store. A g1-lab checkout
+pulls it with `g1t sync pull`. Git tracks only `policy.json`, and the two data files are git-ignored (§2.2).
 
-No new flags. NAME resolves to a *policy routine*: a routine.json whose \`policy\` track names a policy folder
+### 4.2 How `g1 run` steps a policy (proposed)
+
+No new flags. NAME resolves to a *policy routine*: a routine.json whose `policy` track names a policy folder
 and a clip. Each 50 Hz tick in RobotEnv:
 1. Poll rt/lowstate (the ArmSdk KeepLast-1 reader). From it take q, q̇, the pelvis IMU quaternion (projected
    gravity, and root orientation for the goal) and the gyro.
@@ -309,7 +313,7 @@ Golden test: g1-lab's obs and goal builders, fed a recorded mjlab rollout, repro
 
 - A **released** state after motion_switcher ReleaseMode (1003, which the twin already answers). In it, rt/lowcmd's
   per-motor q/kp/kd/tau drive all 29 joints through the existing PD and torque clip at 500 Hz. New numbers become
-  \`twin_*\` limits.
+  `twin_*` limits.
 - The Evaluator scores tracking (body position error, the App. A termination, falls) into the Summary.
 - **Model gap:** the twin's unitree_mujoco g1_29dof has torque motors and a uniform armature of 0.01 with
   damping 0.05 and frictionloss 0.2. mjlab's G1 uses per-actuator reflected inertia (0.0036–0.025) and an ankle
@@ -326,7 +330,12 @@ Golden test: g1-lab's obs and goal builders, fed a recorded mjlab rollout, repro
 - Host-side checks every tick, as limits in g1-lab's configs/limits.json:
   - joint range minus margin
   - joint velocity
-  - estimated torque kp(q_sp−q)−kd·q̇ against 25/88/139/5 N·m
+  - estimated torque kp(q_sp−q)−kd·q̇ against each joint's effort limit (MR:asset_zoo/robots/unitree_g1/g1_constants.py:91-178):
+    - 88 N·m: hip pitch/yaw, waist yaw
+    - 139 N·m: hip roll, knee
+    - 25 N·m: shoulders, elbow, wrist roll
+    - 5 N·m: wrist pitch/yaw
+    - 50 N·m: ankles, waist roll/pitch (2 × 25)
   - the App. A tilt/height proxy
 
   Any trip means **damping**: kp 0, kd = damp, then the onboard Damp FSM.
@@ -350,9 +359,9 @@ The paper's costs are for 1–2× H100 SXM 80 GB (paper §4). The table assumes 
 | M3 export + twin sim-to-sim | CPU (laptop/Capy) | — | — | 0 |
 | M5 custom clips, fine-tunes | 1× H100 | 0.5–3 h | as needed | ~5–10 |
 | **Total to M2 (without M2b)** | | | | **~25 H100-h** |
-| **With M2b and M5** | | | | **~55 H100-h** |
+| **With M2b and M5** | | | | **~50 H100-h** |
 
-At $2.7–5/h that is **≈ $70–125 to M2** and **≈ $150–275 in all**, plus storage (§3.3, <$1/month on R2).
+At $2.7–5/h that is **≈ $70–125 to M2** and **≈ $135–250 in all**, plus storage (§3.3, <$1/month on R2).
 
 Revision 1 estimated 60–80 GPU-hours. The new figure is lower because nothing is reimplemented and debugged
 on a GPU.
@@ -360,10 +369,10 @@ on a GPU.
 ## 6. Milestones, smallest first
 
 Each milestone ends with a PR in rl-training (g1-lab PRs only at M3/M4), its numbers in the PR body, and
-\`pytest\` green on CPU.
+`pytest` green on CPU.
 
 **M0. Upstream on a small clip set, reproducing a paper number.** Bootstrap a rented box, LAFAN1 through
-\`g1t data lafan\`, then upstream \`train.py SuperMimic-GenCoord-G1\` with the §1.2 overrides.
+`g1t data lafan`, then upstream `train.py SuperMimic-GenCoord-G1` with the §1.2 overrides.
 *Acceptance:*
 - A smoke run on one clip (run1_subject5, the upstream default) learns without NaNs in 15 min, and upstream's
   pytest passes on the box.
@@ -372,21 +381,21 @@ Each milestone ends with a PR in rl-training (g1-lab PRs only at M3/M4), its num
 - An ONNX exports for one clip and matches torch to 1e-5.
 - The box destroys itself at the end.
 
-**M1. The BONES-SEED pipeline.** \`g1t data bones\`: converter, App. E filters, pack, manifest, store push.
+**M1. The BONES-SEED pipeline.** `g1t data bones`: converter, App. E filters, pack, manifest, store push.
 *Acceptance:*
 - 142,220 → **129,667 ± 1%** after the name filter → **129,514 ± 1%** after the feasibility filter (Table A.7).
 - A 50-clip visual spot check in upstream's viewer.
 - The manifest hash is recorded.
 - Nothing from the data is in git (the CI size check).
 
-**M2. Full library.** \`configs/supermimic/m2_bones_full.json\`, 3 h on one H100, then \`g1t eval\`.
+**M2. Full library.** `configs/supermimic/m2_bones_full.json`, 3 h on one H100, then `g1t eval`.
 *Acceptance:*
 - App. F normalized return **≥ 0.88** (paper > 0.90).
 - **≤ 75 failed motions** (paper 25), reported per Table A.8 group.
 - Stretch: ≤ 25, or 0 after M2b.
 
 **M3. Sim-to-sim in g1-lab's twin.** Needs the §4 g1-lab PRs. Export 20 clips (walks, turns, gestures, a squat,
-a small jump; no flips, rolls or floor work) and run them as policy routines in \`g1t bench\` on the twin.
+a small jump; no flips, rolls or floor work) and run them as policy routines in `g1t bench` on the twin.
 *Acceptance:*
 - Standing mode: no falls, and mean body position error ≤ 0.10 m.
 - Every clip that passes in mjlab but fails in the twin is listed with its cause (gains, armature, model).
@@ -397,15 +406,15 @@ a small jump; no flips, rolls or floor work) and run them as policy routines in 
 clips, one step at a time with Alex present.
 *Acceptance (per step):*
 - No host-side limit trip and no fall.
-- \`g1t trace compare\` gives the twin-vs-robot gap.
+- `g1t trace compare` gives the twin-vs-robot gap.
 - The robot's tracking error is ≤ 1.5× the twin's.
 - Every run is recorded.
 
 **M5. Custom motions.** Alex's clips, retargeted with GMR, are scored zero-shot by the M2 policy. If that is not
-enough, add them to the library and fine-tune from the M2 checkpoint (\`wandb_run_path\` in the runner cfg).
+enough, add them to the library and fine-tune from the M2 checkpoint (`wandb_run_path` in the runner cfg).
 *Acceptance:* a custom clip passes M3's criteria. A fine-tune takes ≤ 1 H100-h.
 
-The velocity interface (paper App. B, G; \`TasksCfg.velocity\`, SM:tasks/task_spec.py:182-199) is out of scope
+The velocity interface (paper App. B, G; `TasksCfg.velocity`, SM:tasks/task_spec.py:182-199) is out of scope
 until after M4.
 
 ## 7. Risks and open decisions
