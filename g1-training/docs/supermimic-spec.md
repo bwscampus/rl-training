@@ -172,7 +172,8 @@ Bumping a pin is a PR that changes upstream.json and re-runs M0's acceptance.
   - wandb runs that log motion artifacts to a **public** project
   - **[A]** a CI check that fails on any `.npz/.npy/.csv/.onnx` over 100 kB
   - **[A]** `.gitignore` entries for `data/`, `policies/*/motion.npz` and `policies/*/policy.onnx` (the §4.1
-    layout). Only `policy.json` of a policy folder is ever tracked
+    layout) in rl-training, and the same entries in g1-lab's `.gitignore` through the §4 g1-lab PR. Policy
+    folders live under `$G1T_DATA`, outside any git tree
 - LAFAN1 (CC BY-NC-ND) is non-commercial with no derivatives. Retargets and converted clips are derivatives,
   so they get the same private storage.
 
@@ -291,8 +292,11 @@ policies/<name>/
   motion.npz     STORE ONLY. The clip at 50 Hz in DDS order, for the goal window
 ```
 
-`g1t export` writes the folder under `$G1T_DATA/policies/` and pushes it to the store. A g1-lab checkout
-pulls it with `g1t sync pull`. Git tracks only `policy.json`, and the two data files are git-ignored (§2.2).
+`g1t export` writes the folder under `$G1T_DATA/policies/` and pushes it to the store. A machine that runs
+g1-lab pulls it with `g1t sync pull` into `$G1T_DATA/policies/`, **outside every git tree**. g1-lab reads the
+folder from there through a path setting in `.env` (part of the §4 g1-lab PR). That PR also adds `policies/`,
+`*.onnx` and `motion.npz` to g1-lab's `.gitignore` as a second guard. No repo tracks any part of a policy folder
+that holds data; `policy.json` alone may be committed (§2.2).
 
 ### 4.2 How `g1 run` steps a policy (proposed)
 
