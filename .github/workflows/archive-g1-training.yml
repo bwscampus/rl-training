@@ -1,18 +1,18 @@
-name: g1-training
+name: archive-g1-training
 
 on:
   push:
     branches: [main]
-    paths: ["g1-training/**", ".github/workflows/g1-training.yml"]
+    paths: ["archive/g1-training/**", ".github/workflows/archive-g1-training.yml"]
   pull_request:
-    paths: ["g1-training/**", ".github/workflows/g1-training.yml"]
+    paths: ["archive/g1-training/**", ".github/workflows/archive-g1-training.yml"]
 
 jobs:
   test:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: g1-training
+        working-directory: archive/g1-training
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -22,5 +22,5 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install -e ../g1-lab -e ".[dev]"
+      - run: pip install -e ../../g1-lab -e ".[dev]"
       - run: pytest -q -m "not twin"

@@ -1,0 +1,19 @@
+[project]
+name = "rl-training"
+version = "0.1.0"
+description = "SuperMimic training infrastructure for bwscampus's Unitree G1: pod bootstrap, R2 sync, motion prep, runs and export around the pinned upstream code"
+requires-python = ">=3.10"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["infra"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["archive"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
