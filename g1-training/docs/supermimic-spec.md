@@ -172,8 +172,9 @@ Bumping a pin is a PR that changes upstream.json and re-runs M0's acceptance.
   - wandb runs that log motion artifacts to a **public** project
   - **[A]** a CI check that fails on any `.npz/.npy/.csv/.onnx` over 100 kB
   - **[A]** **The ignore list**, the same in rl-training's `.gitignore` and in g1-lab's (added by the §4 g1-lab
-    PR): `data/`, `policies/*/motion.npz` and `policies/*/policy.onnx`. These patterns are path-scoped, so ONNX
-    files elsewhere (g1-lab's walker assets, for example) are unaffected
+    PR): `/data/`, `/policies/*/motion.npz` and `/policies/*/policy.onnx`. All three are anchored at the repo root
+    (a guard against a misplaced `$G1T_DATA` or a pulled policy folder), so directories named `data` deeper in the
+    tree and ONNX files elsewhere (g1-lab's walker assets, for example) are unaffected
   - Policy folders live under `$G1T_DATA`, outside any git tree. **Of a policy folder, only `policy.json` may
     be committed**: it holds gains, layouts and provenance, and no motion data
 - LAFAN1 (CC BY-NC-ND) is non-commercial with no derivatives. Retargets and converted clips are derivatives,
