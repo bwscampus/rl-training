@@ -14,8 +14,8 @@ jobs:
       run:
         working-directory: g1-training
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: bwscampus/g1-lab
           path: g1-lab
