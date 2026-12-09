@@ -168,12 +168,14 @@ Bumping a pin is a PR that changes upstream.json and re-runs M0's acceptance.
   high-risk use. Attribution is required: "Motion Data by Bones Studio".
 - **rl-training is a public repo.** Never commit any of these to it, or put them anywhere public:
   - BONES-SEED files, converted npz/npy, or packed directories
-  - ONNX files with a baked clip, or policy folders containing `motions/`
+  - ONNX files with a baked clip (`policy.onnx`) or reference clips (`motion.npz`) from a policy folder
   - wandb runs that log motion artifacts to a **public** project
   - **[A]** a CI check that fails on any `.npz/.npy/.csv/.onnx` over 100 kB
-  - **[A]** `.gitignore` entries for `data/`, `policies/*/motion.npz` and `policies/*/policy.onnx` (the §4.1
-    layout) in rl-training, and the same entries in g1-lab's `.gitignore` through the §4 g1-lab PR. Policy
-    folders live under `$G1T_DATA`, outside any git tree
+  - **[A]** **The ignore list**, the same in rl-training's `.gitignore` and in g1-lab's (added by the §4 g1-lab
+    PR): `data/`, `policies/*/motion.npz` and `policies/*/policy.onnx`. These patterns are path-scoped, so ONNX
+    files elsewhere (g1-lab's walker assets, for example) are unaffected
+  - Policy folders live under `$G1T_DATA`, outside any git tree. **Of a policy folder, only `policy.json` may
+    be committed**: it holds gains, layouts and provenance, and no motion data
 - LAFAN1 (CC BY-NC-ND) is non-commercial with no derivatives. Retargets and converted clips are derivatives,
   so they get the same private storage.
 
@@ -294,9 +296,8 @@ policies/<name>/
 
 `g1t export` writes the folder under `$G1T_DATA/policies/` and pushes it to the store. A machine that runs
 g1-lab pulls it with `g1t sync pull` into `$G1T_DATA/policies/`, **outside every git tree**. g1-lab reads the
-folder from there through a path setting in `.env` (part of the §4 g1-lab PR). That PR also adds `policies/`,
-`*.onnx` and `motion.npz` to g1-lab's `.gitignore` as a second guard. No repo tracks any part of a policy folder
-that holds data; `policy.json` alone may be committed (§2.2).
+folder from there through a path setting in `.env` (part of the §4 g1-lab PR). That PR also adds §2.2's
+ignore list to g1-lab's `.gitignore` as a second guard. Only `policy.json` may be committed (§2.2).
 
 ### 4.2 How `g1 run` steps a policy (proposed)
 
