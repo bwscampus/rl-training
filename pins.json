@@ -1,0 +1,11 @@
+{
+  "about": "Upstream code the pod runs, cloned by infra/bootstrap.sh into /workspace/supermimic_ws/ at these commits. Bumping a pin is a PR that reruns M0.",
+  "supermimic": {
+    "url": "https://github.com/bwscampus/supermimic.git",
+    "sha": "5fb92297ab4fe3d86629d9f0c635334791bb0d5f"
+  },
+  "mjlab_research": {
+    "url": "https://github.com/bwscampus/mjlab_research.git",
+    "sha": "379c55e88b1dec73f93943e524a879b2ebbf45c5"
+  }
+}

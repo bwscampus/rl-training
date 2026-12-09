@@ -1,5 +1,96 @@
 # rl-training
 
-Training for bwscampus's robots.
+Infrastructure for training Unitree G1 motion-tracking policies with **SuperMimic**
+([paper](https://arxiv.org/abs/2610.28480), [code](https://github.com/HybridRobotics/supermimic)):
+one generalist tracker over a motion library, trained on one rented GPU.
 
-- [g1-training/](g1-training/): training and evaluation for the Unitree G1, built on [g1-lab](https://github.com/bwscampus/g1-lab).
+The algorithm stays upstream. This repo pins the bwscampus forks of
+[supermimic](https://github.com/bwscampus/supermimic) and
+[mjlab_research](https://github.com/bwscampus/mjlab_research) (`pins.json`, with no
+patches today) and adds what is needed around them: a Runpod pod and its network
+volume, the bootstrap, motion preparation, the run wrapper, storage in Cloudflare
+R2, the return curve and ONNX export.
+
+The old g1-training code (`g1t bench`, `g1t trace`) is parked in [archive/](archive/).
+
+## Milestone 0
+
+Upstream `train.py SuperMimic-GenCoord-G1` on Unitree's G1 retarget of LAFAN1
+(40 clips, 2.45 h) on one H100 80GB SXM. The target is the paper's training return of
+**0.82 within 2 h** (paper Fig. 4c reports 1.2 h).
+
+- **smoke**: stock `train.py` with every default as released, on upstream's default
+  clip `run1_subject5` read from disk (`--motion-file`) instead of the authors' wandb
+  registry. 15 min.
+- **full**: all 40 clips with the paper's deployable actor and iteration budget:
+  `--runner.actor-obs proprio --runner.history-length 10 --runner.max-iterations 320000`.
+  Stopped with SIGINT at 2 h; train.py checkpoints every 1000 iterations.
+
+The paper's cosine LR schedule isn't in the release, so the LR stays at a constant 2e-4.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `pins.json` | The fork URLs and commits the pod runs |
+| `infra/pod.py` | Runpod REST API v2 from any machine: GPU stock per data center, the network volume, pod up/exec/run/tail/stop/terminate/cost |
+| `infra/bootstrap.sh` | On the pod: git, uv, rclone; this repo, then the pinned forks; `uv sync --locked`. Idempotent on a populated volume |
+| `infra/r2env.sh`, `infra/sync.sh` | rclone's `r2:` remote from `R2_*` env vars (no rclone.conf anywhere); push/pull/ls, copy only |
+| `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
+| `infra/m0.sh` | `test`, `prep`, `smoke`, `full`, `all` (then the pod terminates itself) |
+| `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
+| `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
+| `tests/` | CPU-only tests, run in CI |
+| `archive/g1-training/` | Parked |
+
+On the pod's volume (`/workspace`):
+
+```
+rl-training/                       this repo
+supermimic_ws/supermimic/          pinned; its uv env in .venv/
+supermimic_ws/mjlab_research/      pinned; supermimic resolves it as ../mjlab_research
+motions/lafan1/{csv,npz,packed}/   motion clips
+runs/<run>/                        train.log, logs/ (checkpoints), wandb/, export/actor.onnx,
+                                   curve.csv, the three commits, command, args, nvidia-smi
+.cache/uv  .cache/uv-python        uv's cache and Python
+jobs/                              logs of pod.py run
+```
+
+R2 holds the durable copy: `supermimic/motions/` and `supermimic/runs/<run>/`, pushed every
+10 minutes during a run and once at the end. W&B is online when `WANDB_API_KEY` is set
+(use a private project), offline otherwise.
+
+## Use
+
+```bash
+# Once: Runpod secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (the bucket-scoped R2 token's S3 pair);
+# the pod reads them as {{ RUNPOD_SECRET_<name> }}, so their values never sit in the pod config.
+export RUNPOD_API_KEY=... R2_ACCOUNT_ID=... R2_BUCKET=bws-supermimic
+export WANDB_API_KEY=...                          # optional
+python infra/pod.py gpus                          # data centers with an H100 SXM in stock now
+python infra/pod.py volume --dc DC                # once; prints the volume id
+python infra/pod.py up --volume VOLUME_ID         # prints the pod id
+python infra/pod.py run POD boot 'apt-get update -qq && apt-get install -y -qq curl; curl -fsSL https://raw.githubusercontent.com/bwscampus/rl-training/main/infra/bootstrap.sh | bash'
+python infra/pod.py tail POD boot
+python infra/pod.py run POD m0 'bash /workspace/rl-training/infra/m0.sh all'
+python infra/pod.py tail POD m0                   # m0.sh all terminates the pod when it ends
+python infra/pod.py terminate POD                 # always, if anything stops early
+```
+
+Set `RL_REF` (and the raw URL's branch) to bootstrap another branch. `torch 2.15.0`
+bundles CUDA 13.2, so `pod.py up` asks for a host with CUDA >= 13.0. If no data center
+has H100 stock, `M0_GPU="NVIDIA H200"` is the fallback; its timing isn't comparable to
+the paper's.
+
+## Licences
+
+LAFAN1 and its retargets are CC BY-NC-ND 4.0; BONES-SEED is used under its academic
+licence. Motion data and checkpoints go to the volume and the private bucket, **never to
+git** (`tests/test_repo.py` checks every tracked file).
+
+## Develop
+
+```bash
+pip install pytest ruff
+pytest && ruff check . && ruff format --check . && shellcheck infra/*.sh
+```
