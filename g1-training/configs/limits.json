@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "about": "Every tunable limit and default in g1-training, in the shape of g1-lab's configs/limits.json (value, unit, source, note). The robot's and the twin's limits stay in g1-lab; this file holds only what training and evaluation read (g1t/limits.py).",
+  "limits": {
+    "bench_run_mb":        {"value": 700,   "unit": "MB",     "source": "measured",   "note": "g1t bench: memory one run takes, to size how many run at once; measured 2026-10-29 on the laptop room: the twin about 400 MB physical footprint, the host about 40 MB without the model, plus room for the camera frames and the agent's history"},
+    "bench_parallel_max":  {"value": 2,     "unit": "count",  "source": "measured",   "note": "g1t bench: most runs at once, whatever memory and cores allow. Measured 2026-10-29 on this 8 GB, 4+4-core Mac with a model-free laptop-room chain: 2 at once had 2 of 4 runs over overrun_fraction_max (5-6% late), 3 at once none; real agent runs also render the camera and encode images, so 2"}
+  }
+}

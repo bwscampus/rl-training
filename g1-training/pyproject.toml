@@ -9,6 +9,8 @@ description = "Training and evaluation for the Unitree G1: learns what g1-lab ru
 requires-python = ">=3.10"
 dependencies = [
     "g1-lab",          # a checkout of bwscampus/g1-lab, installed editable first (see CLAUDE.md)
+    "numpy",
+    "jsonschema>=4",
 ]
 
 [project.optional-dependencies]
@@ -23,3 +25,4 @@ include = ["g1t*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["twin: runs g1-lab's in-process twin (needs mujoco, g1-lab[sim], and the assets from `g1 twin fetch`)"]

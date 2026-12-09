@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# g1t bench reports
+g1-training/suites/*/runs/
