@@ -58,16 +58,22 @@ train() {  # train NAME SECONDS train.py-args...
   date -u +%FT%TZ > "$dir/finished"
   echo "$rc" > "$dir/exit_code"
   python3 "$RL/infra/curve.py" "$dir" > "$dir/curve.txt" 2>&1 || upy "$RL/infra/curve.py" "$dir" > "$dir/curve.txt" 2>&1 || true
-  if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+  local ok=0
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || ok=1
+  if [ "$ok" -eq 0 ]; then
     uv run --project "$SM" --with onnxruntime python "$RL/infra/export_onnx.py" "$dir" --clip "$MOTIONS/lafan1/npz/run1_subject5.npz" > "$dir/export.log" 2>&1
-    echo "$?" > "$dir/export_exit_code"
+    local xrc=$?
+    echo "$xrc" > "$dir/export_exit_code"
     tail -2 "$dir/export.log"
+    [ "$xrc" -eq 0 ] || { echo "[m0] $name export failed ($xrc)"; ok=1; }
   fi
-  [ -n "$syncer" ] && kill "$syncer" 2>/dev/null
-  if have_r2; then "$SYNC" push "$dir" "supermimic/runs/$name"; fi
+  if [ -n "$syncer" ]; then pkill -P "$syncer" 2>/dev/null; kill "$syncer" 2>/dev/null; fi
+  if have_r2; then
+    "$SYNC" push "$dir" "supermimic/runs/$name" || { echo "[m0] $name final R2 push failed"; ok=1; }
+  fi
   echo "[m0] $name exit $rc (124 = stopped at the time limit)"
   tail -3 "$dir/curve.txt"
-  [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]
+  return "$ok"
 }
 
 stamp=$(date -u +%Y%m%d-%H%M)
@@ -94,8 +100,12 @@ case "${1:?test|prep|smoke|full|all}" in
     rc=$?
     if [ -n "${RUNPOD_API_KEY:-}" ] && [ -n "${RUNPOD_POD_ID:-}" ]; then
       echo "[m0] terminating pod $RUNPOD_POD_ID"
-      curl -fsS -X POST -H "Authorization: Bearer $RUNPOD_API_KEY" -H 'Content-Type: application/json' \
-        -d '{"action":"terminate"}' "https://api.runpod.io/v2/pods/$RUNPOD_POD_ID/action"
+      if ! curl -fsS --retry 10 --retry-delay 15 --retry-all-errors -X POST \
+        -H "Authorization: Bearer $RUNPOD_API_KEY" -H 'Content-Type: application/json' \
+        -d '{"action":"terminate"}' "https://api.runpod.io/v2/pods/$RUNPOD_POD_ID/action"; then
+        echo "[m0] TERMINATION FAILED: pod $RUNPOD_POD_ID is still running and billing; terminate it by hand" >&2
+        exit 3
+      fi
     fi
     exit $rc ;;
   *) echo "usage: $0 test|prep|smoke|full|all" >&2; exit 2 ;;

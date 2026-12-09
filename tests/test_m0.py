@@ -12,8 +12,13 @@ FAKE_UV = """#!/usr/bin/env bash
 case "$*" in
   *train.py*) echo "WANDB_MODE=$WANDB_MODE" > "$FAKE/wandb_mode"; echo "$*" > "$FAKE/train_args"
               cat "$FAKE/train.log" 2>/dev/null; exit "${FAKE_TRAIN_RC:-0}" ;;
-  *export_onnx.py*) echo "$*" > "$FAKE/export_args"; echo "[export] fake" ;;
+  *export_onnx.py*) echo "$*" > "$FAKE/export_args"; echo "[export] fake"; exit "${FAKE_EXPORT_RC:-0}" ;;
 esac
+"""
+
+FAKE_FAIL = """#!/usr/bin/env bash
+echo "$0 $*" >> "$FAKE/failed_calls"
+exit 22
 """
 
 
@@ -42,9 +47,10 @@ def ws(tmp_path):
         )
     fake = tmp_path / "fake"
     (fake / "bin").mkdir(parents=True)
-    uv = fake / "bin" / "uv"
-    uv.write_text(FAKE_UV)
-    uv.chmod(0o755)
+    for name, body in (("uv", FAKE_UV), ("rclone", FAKE_FAIL), ("curl", FAKE_FAIL)):
+        exe = fake / "bin" / name
+        exe.write_text(body)
+        exe.chmod(0o755)
     return tmp_path
 
 
@@ -108,3 +114,23 @@ def test_only_success_or_the_time_limit_passes(ws, rc, ok):
     assert (r.returncode == 0) == ok
     assert (run_dir(ws) / "exit_code").read_text().strip() == str(rc)
     assert (run_dir(ws) / "export_exit_code").exists() == ok
+
+
+def test_a_failed_export_fails_the_run(ws):
+    r = m0(ws, "full", FAKE_EXPORT_RC="1")
+    assert r.returncode != 0
+    assert (run_dir(ws) / "export_exit_code").read_text().strip() == "1"
+
+
+def test_a_failed_final_r2_push_fails_the_run(ws):
+    r2 = dict(R2_ACCOUNT_ID="a", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="s", R2_BUCKET="b")
+    r = m0(ws, "smoke", **r2)
+    assert r.returncode != 0
+    assert "final R2 push failed" in r.stdout
+
+
+def test_a_failed_termination_is_not_reported_as_success(ws):
+    r = m0(ws, "all", RUNPOD_API_KEY="k", RUNPOD_POD_ID="pod1")
+    assert r.returncode == 3
+    assert "TERMINATION FAILED" in r.stderr
+    assert "curl" in (ws / "fake" / "failed_calls").read_text()
