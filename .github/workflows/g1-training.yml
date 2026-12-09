@@ -19,7 +19,7 @@ jobs:
         with:
           repository: bwscampus/g1-lab
           path: g1-lab
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e ../g1-lab -e ".[dev]"
