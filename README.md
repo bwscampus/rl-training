@@ -89,6 +89,6 @@ git** (`tests/test_repo.py` checks every tracked file).
 ## Develop
 
 ```bash
-pip install -e ".[dev]"
+pip install pytest ruff
 pytest && ruff check . && ruff format --check . && shellcheck infra/*.sh
 ```

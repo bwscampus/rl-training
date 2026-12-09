@@ -1,11 +1,4 @@
-[project]
-name = "rl-training"
-version = "0.1.0"
-description = "SuperMimic training infrastructure for bwscampus's Unitree G1: pod bootstrap, R2 sync, motion prep, runs and export around the pinned upstream code"
-requires-python = ">=3.10"
-
-[project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.14"]
+# Tool settings only: rl-training is scripts, not a package (pip install pytest ruff).
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

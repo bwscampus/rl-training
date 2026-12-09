@@ -28,7 +28,7 @@ layout and usage.
 ## Commands
 
 ```
-pip install -e ".[dev]"
+pip install pytest ruff
 pytest                    # CPU only: pins, curve, pod.py, m0.sh with uv and the GPU faked
 ruff check . && ruff format --check . && shellcheck infra/*.sh
 ```
