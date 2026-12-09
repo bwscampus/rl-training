@@ -16,8 +16,10 @@ layout and usage.
 - **No data or checkpoints in git.** Clips, npz/npy, checkpoints, ONNX and wandb dirs live on
   the volume and in R2 (LAFAN1 is CC BY-NC-ND, BONES-SEED is academic-only). `tests/test_repo.py`
   guards it.
-- **Secrets only from env vars**, forwarded per command by `pod.py` (WANDB_*, R2_*,
-  RUNPOD_API_KEY). Never write an rclone.conf, a .netrc or a key to the volume or the pod config.
+- **Secrets only from env vars.** The pod's R2 keys come from Runpod secrets
+  (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), referenced as `{{ RUNPOD_SECRET_<name> }}` in the
+  pod env; anything else (WANDB_*, RUNPOD_API_KEY) is forwarded per command by `pod.py`. Never write
+  an rclone.conf, a .netrc or a secret value to the volume or the pod config.
 - **Runs live outside every repo** in `/workspace/runs/<run>/` with the three commits, the
   command and args, and nvidia-smi.
 - **Never leave a pod idle.** `m0.sh all` terminates its pod; anything that stops early is
