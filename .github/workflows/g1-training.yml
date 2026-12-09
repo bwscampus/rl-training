@@ -1,0 +1,26 @@
+name: g1-training
+
+on:
+  push:
+    branches: [main]
+    paths: ["g1-training/**", ".github/workflows/g1-training.yml"]
+  pull_request:
+    paths: ["g1-training/**", ".github/workflows/g1-training.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: g1-training
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: bwscampus/g1-lab
+          path: g1-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ../g1-lab -e ".[dev]"
+      - run: pytest -q
