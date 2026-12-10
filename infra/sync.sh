@@ -11,8 +11,8 @@ set -euo pipefail
 source "$(dirname "$0")/r2env.sh"
 cmd=${1:?push|pull|ls}
 case "$cmd" in
-  push) rclone copy --fast-list --transfers 8 --checksum "${2:?}" "r2:$R2_BUCKET/${3:?}" ;;
-  pull) rclone copy --fast-list --transfers 8 --checksum "r2:$R2_BUCKET/${2:?}" "${3:?}" ;;
+  push) rclone copy --fast-list --transfers 8 --checksum --skip-links "${2:?}" "r2:$R2_BUCKET/${3:?}" ;;
+  pull) rclone copy --fast-list --transfers 8 --checksum --skip-links "r2:$R2_BUCKET/${2:?}" "${3:?}" ;;
   ls) rclone lsl "r2:$R2_BUCKET/${2:-}" ;;
   *) echo "usage: $0 push|pull|ls ..." >&2; exit 2 ;;
 esac

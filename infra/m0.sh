@@ -28,6 +28,11 @@ if [ -n "${WANDB_API_KEY:-}" ]; then
 else
   export WANDB_MODE=${WANDB_MODE:-offline}
 fi
+# train.log is read while the run goes (curve.py, R2 syncs): no block buffering.
+export PYTHONUNBUFFERED=1
+# torch.compile and triton caches on the volume: the next run (or pod) skips most of the compile.
+export TORCHINDUCTOR_CACHE_DIR=${TORCHINDUCTOR_CACHE_DIR:-$WS/.cache/torchinductor}
+export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-$WS/.cache/triton}
 export UV_CACHE_DIR=${UV_CACHE_DIR:-$WS/.cache/uv}
 export UV_PYTHON_INSTALL_DIR=${UV_PYTHON_INSTALL_DIR:-$WS/.cache/uv-python}
 export PATH="$HOME/.local/bin:$PATH"

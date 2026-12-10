@@ -46,8 +46,11 @@ for tool in git curl; do
 done
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 command -v rclone >/dev/null || { command -v unzip >/dev/null || apt-get install -y -qq unzip; curl -fsSL https://rclone.org/install.sh | bash; }
-# mujoco's renderer, imported by mjlab's scripts, needs EGL on a bare CUDA image.
-dpkg -s libgl1 libegl1 >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq libgl1 libegl1 libglib2.0-0; }
+# On a bare CUDA image: EGL for mujoco's renderer (imported by mjlab's scripts), and a C/C++
+# compiler for torch.compile (inductor's CPU kernels and triton's launchers).
+dpkg -s libgl1 libegl1 build-essential >/dev/null 2>&1 || {
+  apt-get update -qq && apt-get install -y -qq libgl1 libegl1 libglib2.0-0 build-essential
+}
 
 checkout "$RL_URL" "$RL_REF" "$RL"
 for name in supermimic mjlab_research; do
