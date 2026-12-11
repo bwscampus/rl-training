@@ -37,6 +37,7 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/bootstrap.sh` | On the pod: git, uv, rclone; this repo, then the pinned forks; `uv sync --locked`. Idempotent on a populated volume |
 | `infra/r2env.sh`, `infra/sync.sh` | rclone's `r2:` remote from `R2_*` env vars (no rclone.conf anywhere); push/pull/ls, copy only |
 | `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
+| `infra/prep_bones.py` | Local BONES-SEED G1 pilot: named CSV columns, CPU resampling and body-height filters, packed clips and a hashed manifest |
 | `infra/m0.sh` | `test`, `prep`, `smoke`, `full`, `all` (then the pod terminates itself) |
 | `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
@@ -82,6 +83,30 @@ bundles CUDA 13.2, so `pod.py up` asks for a host with CUDA >= 13.0. If no data 
 has H100 stock, `M0_GPU="NVIDIA H200"` is the fallback; its timing isn't comparable to
 the paper's.
 
+## Milestone 1: local BONES-SEED pilot
+
+Once authorized to use BONES-SEED, stage up to 50 G1 CSVs in a private directory with
+the original `<date>/<clip>.csv` layout. Run from this repo using the pinned SuperMimic
+environment (CPU is enough):
+
+```bash
+uv run --project /path/to/supermimic python infra/prep_bones.py /private/g1/csv /private/bones-pilot
+cd /private/bones-pilot && sha256sum -c manifest.sha256
+```
+
+The [documented CSV format](https://nvlabs.github.io/ProtoMotions/getting_started/seed_g1_csv_preparation.html)
+uses 120 Hz frames, centimeters, and degrees. The converter maps named joints into mjlab's G1
+model order, converts extrinsic XYZ Euler angles to quaternions, and uses mjlab to resample
+to 50 Hz and pack the accepted clips. The output directory must be new and outside Git. It
+contains `npz/`, `packed/`, and the manifest with source file hashes, rejection reasons,
+and stage counts. Nothing is downloaded or uploaded.
+
+This pilot runs the published Appendix E name examples and the two body-height rules
+(elevated support and ground penetration). It is **not** the paper's full filter: the exact
+keyword list and the standing/stationary gates for floating feet are unpublished.
+Full-library packing also needs memory validation: upstream's packer loads all clips at once.
+Do not treat pilot output as the M1 acceptance dataset.
+
 ## Licences
 
 LAFAN1 and its retargets are CC BY-NC-ND 4.0; BONES-SEED is used under its academic
@@ -91,6 +116,10 @@ git** (`tests/test_repo.py` checks every tracked file).
 ## Develop
 
 ```bash
-pip install pytest ruff
+pip install pytest ruff numpy scipy
 pytest && ruff check . && ruff format --check . && shellcheck infra/*.sh
 ```
+
+Run `pytest tests/test_prep_bones.py` in the pinned mjlab environment to also exercise
+resampling, forward kinematics, and packing on synthetic inputs. That test is skipped
+when mjlab is not installed.

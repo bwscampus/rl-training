@@ -1,4 +1,4 @@
-# Tool settings only: rl-training is scripts, not a package (pip install pytest ruff).
+# Tool settings only: rl-training is scripts, not a package.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
