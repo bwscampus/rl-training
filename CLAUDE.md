@@ -30,11 +30,11 @@ layout and usage.
 ## Commands
 
 ```
-pip install pytest ruff
+pip install pytest ruff numpy scipy
 pytest                    # CPU only: pins, curve, pod.py, m0.sh with uv and the GPU faked
 ruff check . && ruff format --check . && shellcheck infra/*.sh
 ```
 
-Scripts that import upstream (`prep_lafan.py`, `export_onnx.py`) run in supermimic's uv env:
+Scripts that import upstream (`prep_lafan.py`, `prep_bones.py`, `export_onnx.py`) run in supermimic's uv env:
 `uv run --project /workspace/supermimic_ws/supermimic [--with onnxruntime] python infra/<script>`.
 `pod.py` and `curve.py` are stdlib only.
