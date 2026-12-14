@@ -23,15 +23,10 @@ import shutil
 import sys
 from pathlib import Path
 
+from run_checkpoint import load_models, load_training_config, newest_checkpoint
+
 PARITY_TOL = 1e-5
 PARITY_SAMPLES = 16
-
-
-def newest_checkpoint(run: Path) -> Path:
-    dirs = sorted(p.parent for p in run.glob("logs/*/*/actor.pt"))
-    if not dirs:
-        sys.exit(f"no actor.pt under {run}/logs/")
-    return dirs[-1]
 
 
 def main() -> None:
@@ -41,26 +36,13 @@ def main() -> None:
     p.add_argument("--device", default=None)
     a = p.parse_args()
 
-    import mjlab
-    import mjlab.tasks  # noqa: F401
     import numpy as np
     import onnxruntime as ort
-    import supermimic.tasks  # noqa: F401
     import torch
-    import tyro
     from supermimic.runners.exporter import _MotionDeployWrapper, export_actor_as_onnx
-    from supermimic.runners.supermimic_runner import build_actor, build_world_model
-    from supermimic.scripts.train import TrainConfig
     from supermimic.scripts.train_utils import create_env, setup_device
 
-    task, *train_args = (a.run / "args.txt").read_text().split("\n")
-    train_args = [x for x in train_args if x]
-    cfg = tyro.cli(
-        TrainConfig,
-        args=train_args,
-        default=TrainConfig.from_task(task),
-        config=mjlab.TYRO_FLAGS,
-    )
+    cfg = load_training_config(a.run)
     if cfg.runner.actor_obs != "proprio":
         print(f"[export] skipped: the actor sees {cfg.runner.actor_obs!r}, not proprioception")
         return
@@ -69,12 +51,8 @@ def main() -> None:
     cfg.env.commands["motion"].motion_file = str(Path(a.clip).expanduser())
     cfg.env.commands["motion"].sampling_mode = "uniform"
     env = create_env(cfg.env, 1, device)
-    wm = build_world_model(cfg.runner, env, device)
     ckpt = newest_checkpoint(a.run)
-    wm.load_bundle(torch.load(ckpt / "world_model.pt", map_location=device))
-    actor = build_actor(cfg.runner, wm, device)
-    actor.load_state_dict(torch.load(ckpt / "actor.pt", map_location=device))
-    actor.eval()
+    actor, wm = load_models(cfg.runner, env, ckpt, device)
 
     out = a.run / "export"
     widths = wm.representation.proprio_term_widths(env.num_actions)
