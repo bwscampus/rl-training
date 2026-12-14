@@ -6,10 +6,10 @@ layout and usage.
 
 ## Rules
 
-- **The algorithm stays upstream.** supermimic and mjlab_research are pinned forks
-  (`pins.json`), cloned by `infra/bootstrap.sh` into `/workspace/supermimic_ws/`. Never
-  copy their code here. A change to them is a minimal PR on the fork, then a pin bump here.
-  Keep fork patches at zero unless one is strictly needed; today there are none.
+- **The algorithm stays upstream.** supermimic and mjlab_research are HybridRobotics'
+  upstream repos at pinned SHAs (`pins.json`), cloned by `infra/bootstrap.sh` into
+  `/workspace/supermimic_ws/`. Never copy their code here. If we ever need a patch, fork
+  then: a minimal change on the fork, `pins.json` pointed at it, and a pin bump here.
 - **Run upstream as released.** Pass upstream's own flags; never monkeypatch upstream.
   Every departure from stock (the full run's actor flags) is named in README.md and m0.sh.
 - **Bumping a pin reruns M0** and records the result in the PR.
