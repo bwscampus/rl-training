@@ -4,10 +4,10 @@ Infrastructure for training Unitree G1 motion-tracking policies with **SuperMimi
 ([paper](https://arxiv.org/abs/2610.28480), [code](https://github.com/HybridRobotics/supermimic)):
 one generalist tracker over a motion library, trained on one rented GPU.
 
-The algorithm stays upstream. This repo pins the bwscampus forks of
-[supermimic](https://github.com/bwscampus/supermimic) and
-[mjlab_research](https://github.com/bwscampus/mjlab_research) (`pins.json`, with no
-patches today) and adds what is needed around them: a Runpod pod and its network
+The algorithm stays upstream. This repo pins HybridRobotics'
+[supermimic](https://github.com/HybridRobotics/supermimic) and
+[mjlab_research](https://github.com/HybridRobotics/mjlab_research) at fixed commits
+(`pins.json`, unpatched) and adds what is needed around them: a Runpod pod and its network
 volume, the bootstrap, motion preparation, the run wrapper, storage in Cloudflare
 R2, the return curve and ONNX export.
 
@@ -32,9 +32,9 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 
 | Path | What it is |
 |---|---|
-| `pins.json` | The fork URLs and commits the pod runs |
+| `pins.json` | The upstream URLs and commits the pod runs |
 | `infra/pod.py` | Runpod REST API v2 from any machine: GPU stock per data center, the network volume, pod up/exec/run/tail/stop/terminate/cost |
-| `infra/bootstrap.sh` | On the pod: git, uv, rclone; this repo, then the pinned forks; `uv sync --locked`. Idempotent on a populated volume |
+| `infra/bootstrap.sh` | On the pod: git, uv, rclone; this repo, then the pinned upstream repos; `uv sync --locked`. Idempotent on a populated volume, including checkouts cloned from an earlier URL |
 | `infra/r2env.sh`, `infra/sync.sh` | rclone's `r2:` remote from `R2_*` env vars (no rclone.conf anywhere); push/pull/ls, copy only |
 | `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
 | `infra/prep_bones.py` | Local BONES-SEED G1 pilot: named CSV columns, CPU resampling and body-height filters, packed clips and a hashed manifest |

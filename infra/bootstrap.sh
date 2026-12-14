@@ -24,11 +24,12 @@ export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$WS" "$UV_CACHE_DIR" "$SMWS" "$WS/motions" "$WS/runs"
 
 # checkout URL REF DIR: clone once, then fetch and check out REF (a branch or a commit).
+# An existing clone is repointed to URL first (e.g. one cloned from the old bwscampus forks).
 checkout() {
   local url=$1 ref=$2 dir=$3
   [ -d "$dir/.git" ] || git clone --quiet "$url" "$dir"
   git -C "$dir" remote set-url origin "$url"
-  git -C "$dir" fetch --quiet origin
+  git -C "$dir" fetch --quiet --prune origin
   if git -C "$dir" rev-parse --verify --quiet "origin/$ref" >/dev/null; then
     git -C "$dir" checkout --quiet -B "$ref" "origin/$ref"
   else
