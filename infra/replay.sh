@@ -68,7 +68,12 @@ pin() {  # pin NAME FIELD from pins.json (no python needed)
   tr -d '\n ' < "$RL/pins.json" | grep -o "\"$1\":{[^}]*}" | grep -o "\"$2\":\"[^\"]*\"" | cut -d'"' -f4
 }
 
-have_run() { [ -f "$RUN_DIR/args.txt" ] && compgen -G "$RUN_DIR/logs/*/*/actor.pt" >/dev/null; }
+have_run() {  # args.txt, and a world model beside the newest actor.pt (the one replay.py loads)
+  local actor newest=""
+  [ -f "$RUN_DIR/args.txt" ] || return 1
+  for actor in "$RUN_DIR"/logs/*/*/actor.pt; do [ -f "$actor" ] && newest=$actor; done
+  [ -n "$newest" ] && [ -f "$(dirname "$newest")/world_model.pt" ]
+}
 have_motion() {
   if [ -d "$MOTION" ]; then [ -f "$MOTION/motion_names.json" ]; else [ -f "$MOTION" ] && [[ $MOTION == *.npz ]]; fi
 }
@@ -117,7 +122,7 @@ check_pull() {  # fail early, before any download, when missing files cannot be 
   if have_run && have_motion; then return 0; fi
   missing=$(r2_missing)
   if [ -n "$missing" ]; then
-    have_run || say "no checkpoint at $RUN_DIR (needs args.txt and logs/*/*/actor.pt)"
+    have_run || say "no checkpoint at $RUN_DIR (needs args.txt, and actor.pt with world_model.pt under logs/*/*/)"
     have_motion || say "no motions at $MOTION (a packed directory with motion_names.json, or one .npz)"
     die "set $missing in $ENV_FILE to pull them from R2, or point REPLAY_RUN_DIR / REPLAY_MOTION at local copies"
   fi
@@ -158,7 +163,7 @@ pull() {
     say "pulling supermimic/runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) to $RUN_DIR"
     r2 pull "supermimic/runs/$RUN_NAME" "$RUN_DIR" \
       --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt'
-    have_run || die "R2 has no args.txt or logs/*/*/actor.pt under supermimic/runs/$RUN_NAME"
+    have_run || die "R2 has no args.txt, or no actor.pt with world_model.pt, under supermimic/runs/$RUN_NAME"
   fi
   if ! have_motion; then
     say "pulling supermimic/motions/lafan1/packed to $MOTION"

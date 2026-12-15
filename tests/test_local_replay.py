@@ -35,7 +35,8 @@ echo "rclone $*" >> "$FAKE/calls"
 [ "$RCLONE_CONFIG_R2_SECRET_ACCESS_KEY" = "$FAKE_SECRET" ] || exit 9
 src=$7; dst=$8
 case "$src" in
-  */runs/*) mkdir -p "$dst/logs/task/2026-12-14_19-11-12"; touch "$dst/args.txt" "$dst/logs/task/2026-12-14_19-11-12/actor.pt" ;;
+  */runs/*) mkdir -p "$dst/logs/task/2026-12-14_19-11-12"; d="$dst/logs/task/2026-12-14_19-11-12"
+             touch "$dst/args.txt" "$d/actor.pt" "$d/world_model.pt" ;;
   */packed) mkdir -p "$dst"; echo '[]' > "$dst/motion_names.json" ;;
 esac
 """
@@ -173,6 +174,7 @@ def test_local_files_need_no_r2(home):
     (run / "logs" / "t" / "d").mkdir(parents=True)
     (run / "args.txt").touch()
     (run / "logs" / "t" / "d" / "actor.pt").touch()
+    (run / "logs" / "t" / "d" / "world_model.pt").touch()
     clip = home / "elsewhere" / "walk.npz"
     clip.touch()
     r = replay(home, env_file=f"REPLAY_RUN_DIR={run}\nREPLAY_MOTION={clip}\n")
@@ -228,3 +230,16 @@ def test_env_example_holds_only_known_keys_and_no_secret_values(home):
     assert "unknown key" not in r.stdout
     values = dict(line.split("=", 1) for line in example.splitlines() if line and not line.startswith("#"))
     assert values["R2_ACCESS_KEY_ID"] == values["R2_SECRET_ACCESS_KEY"] == values["R2_ACCOUNT_ID"] == ""
+
+
+def test_an_interrupted_checkpoint_pull_is_pulled_again(home):
+    d = home / "supermimic-data" / "m0-full-20261214-1907" / "logs" / "task" / "2026-12-14_19-11-12"
+    d.mkdir(parents=True)
+    (d.parents[2] / "args.txt").touch()
+    (d / "actor.pt").touch()
+    r = replay(home, "check", env_file=R2)
+    assert "todo  checkpoint" in r.stdout
+    r = replay(home, env_file=R2)
+    assert r.returncode == 0, r.stderr
+    assert any("supermimic/runs/m0-full-20261214-1907" in c for c in calls(home) if c.startswith("rclone"))
+    assert (d / "world_model.pt").exists()
