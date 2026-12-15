@@ -42,6 +42,7 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
 | `infra/replay.py` | Play a saved actor against local motion clips in upstream's MuJoCo/Viser viewer, without W&B |
+| `infra/replay.sh`, `.env.example` | The one-command local replay: pinned upstream, its uv env, the R2 pull of what is missing, then `replay.py` |
 | `tests/` | CPU-only tests, run in CI |
 | `archive/g1-training/` | Parked |
 
@@ -86,47 +87,61 @@ the paper's.
 
 ## Replay M0 locally
 
-Use a local Linux machine with Git, uv, and MuJoCo's EGL/GL libraries (`libegl1`,
-`libgl1` on Ubuntu). The viewer runs on CPU by default; no Runpod pod or W&B
-login is needed. From this repository, install the two pinned upstream repos
-side by side in a new directory:
+One command plays the M0 checkpoint in upstream's MuJoCo/Viser viewer on your own
+machine, on CPU: no Runpod pod, no W&B login, nothing deployed.
+
+**Supported:** macOS 14+ on Apple Silicon, or Linux (x86_64/arm64). Intel Macs can't run
+it: the pinned torch, warp-lang and mujoco have no macOS x86_64 wheels.
+
+Once, on a Mac:
 
 ```bash
-SM_WS="$HOME/supermimic_ws"
-python3 - "$SM_WS" <<'PY'
-import json, pathlib, subprocess, sys
-root = pathlib.Path(sys.argv[1])
-root.mkdir(parents=True, exist_ok=True)
-pins = json.loads(pathlib.Path("pins.json").read_text())
-for name in ("supermimic", "mjlab_research"):
-    pin = pins[name]
-    subprocess.run(["git", "clone", pin["url"], str(root / name)], check=True)
-    subprocess.run(["git", "-C", str(root / name), "checkout", "--detach", pin["sha"]], check=True)
-PY
-uv sync --locked --project "$SM_WS/supermimic"
+xcode-select --install          # git and the C++ compiler torch.compile uses on CPU (skip if installed)
+brew install uv rclone          # rclone only if the checkpoint isn't on this machine yet
+cd rl-training
+cp .env.example .env            # git-ignored; fill in R2_ACCOUNT_ID and the read-only R2 key pair
 ```
 
-Keep the private run and motions outside Git. With bucket-scoped R2 read
-credentials set in the environment (see `infra/r2env.sh`), pull the M0 run and
-packed motion library. If you already have these files locally, skip the pulls
-and point `replay.py` at them instead.
+(Linux: install uv, rclone, `build-essential`, `libegl1` and `libgl1` instead.)
+
+Then, every time:
 
 ```bash
-DATA="$HOME/supermimic-data"
-RUN="$DATA/m0-full-20261214-1907"
-bash infra/sync.sh pull supermimic/runs/m0-full-20261214-1907 "$RUN"
-bash infra/sync.sh pull supermimic/motions/lafan1/packed "$DATA/lafan1-packed"
-uv run --locked --project "$SM_WS/supermimic" python infra/replay.py "$RUN" \
-  --motion "$DATA/lafan1-packed"
+./infra/replay.sh               # or: ./infra/replay.sh check   (what is missing; no network, no changes)
 ```
 
-Open `http://127.0.0.1:8080` and select a reference clip in the viewer's motion
-dropdown. The saved actor tracks it in simulation; the upstream viewer resets
-to a frame in the selected clip, so this is visual inspection, not a fixed-start
-benchmark. To load just one clip, pass its `.npz` to `--motion`. Use
-`--device cuda:0` for a local CUDA GPU, or `--port` if 8080 is already in use.
+The first run clones the two pinned upstream repos into `~/supermimic_ws`, builds
+their uv environment (`uv sync --locked`, a few GB, mostly torch), and pulls from the
+private bucket only what replay needs: the run's `args.txt`, `actor.pt` and
+`world_model.pt` to `~/supermimic-data/m0-full-20261214-1907/`, and the 40-clip packed
+LAFAN1 library to `~/supermimic-data/lafan1-packed/`. Those are the same paths the
+manual steps used before, so anything already pulled there is reused. Reruns skip
+everything already in place and start the viewer in seconds; the first start also
+compiles MuJoCo Warp kernels, which are cached for later runs. To use files you already
+have elsewhere, set `REPLAY_RUN_DIR` / `REPLAY_MOTION` in `.env` (R2 keys aren't needed then).
+
+**Browser.** When the viewer answers, the script opens `http://127.0.0.1:8080` in your
+default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.
+Pick a reference clip in the viewer's **Motion Clip** dropdown; the saved actor tracks it
+in simulation (the ghost is the reference). Upstream's viewer resets to a frame in the
+selected clip, so this is visual inspection, not a fixed-start benchmark. Pause, Step,
+Reset Environment and speed are in the Controls panel. A "software WebGL" banner is
+harmless. **Ctrl-C** in the terminal stops the viewer.
+
+**Settings** (all optional, in `.env` or the environment, which wins): `SUPERMIMIC_WS`,
+`REPLAY_DATA`, `REPLAY_RUN`, `REPLAY_RUN_DIR`, `REPLAY_MOTION` (a packed directory or one
+clip `.npz`), `REPLAY_DEVICE` (`cpu`; `cuda:0` on Linux with an NVIDIA GPU), `REPLAY_PORT`,
+`REPLAY_OPEN_BROWSER`, `UV_CACHE_DIR`. See [.env.example](.env.example).
+
+**Secrets.** `.env` is read as plain `KEY=VALUE` lines, never sourced, so nothing in it runs
+or expands (except a leading `~/`), and unknown keys are ignored with a warning. The R2 keys
+are handed only to rclone, as environment variables (`infra/r2env.sh`). No rclone.conf or
+.netrc is written, no value is printed, and the viewer process doesn't see them. Use a
+read-only token scoped to the `bws-supermimic` bucket.
+
 Use the PyTorch checkpoint for this: the ONNX export contains only one baked-in
-reference clip.
+reference clip. Under the hood the script runs `infra/replay.py RUN --motion MOTION`
+in the pinned upstream environment.
 
 ## Milestone 1: local BONES-SEED pilot
 

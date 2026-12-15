@@ -37,4 +37,5 @@ ruff check . && ruff format --check . && shellcheck infra/*.sh
 
 Scripts that import upstream (`prep_lafan.py`, `prep_bones.py`, `export_onnx.py`) run in supermimic's uv env:
 `uv run --project /workspace/supermimic_ws/supermimic [--with onnxruntime] python infra/<script>`.
-`pod.py` and `curve.py` are stdlib only.
+`pod.py` and `curve.py` are stdlib only. `infra/replay.sh` is the local (Mac or Linux) replay launcher:
+it reads `.env` as data, never sources it, and must stay bash 3.2 compatible (macOS's /bin/bash).
