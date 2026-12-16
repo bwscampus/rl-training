@@ -42,7 +42,7 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
 | `infra/replay.py` | Play a saved actor against local motion clips in upstream's MuJoCo/Viser viewer, without W&B |
-| `infra/replay.sh`, `.env.example` | The one-command local replay: pinned upstream, its uv env, the R2 pull of what is missing, then `replay.py` |
+| `infra/replay.sh`, `infra/cache_replay.py`, `.env.example` | Local replay: pinned upstream, its uv env, fresh R2 playback files, then `replay.py` |
 | `infra/evaluate.py` | Score the saved M0 actor from fixed starts on every packed LAFAN1 clip in local CPU MuJoCo |
 | `tests/` | CPU-only tests, run in CI |
 | `archive/g1-training/` | Parked |
@@ -98,7 +98,7 @@ Once, on a Mac:
 
 ```bash
 xcode-select --install          # git and the C++ compiler torch.compile uses on CPU (skip if installed)
-brew install uv rclone          # rclone only if the checkpoint isn't on this machine yet
+brew install uv rclone          # rclone is required for the default R2 refresh
 cd rl-training
 cp .env.example .env            # git-ignored; fill in R2_ACCOUNT_ID and the read-only R2 key pair
 ```
@@ -108,18 +108,34 @@ cp .env.example .env            # git-ignored; fill in R2_ACCOUNT_ID and the rea
 Then, every time:
 
 ```bash
-./infra/replay.sh               # or: ./infra/replay.sh check   (what is missing; no network, no changes)
+./infra/replay.sh               # or: ./infra/replay.sh check   (local preflight; no network, no changes)
 ```
 
-The first run clones the two pinned upstream repos into `~/supermimic_ws`, builds
-their uv environment (`uv sync --locked`, a few GB, mostly torch), and pulls from the
-private bucket only what replay needs: the run's `args.txt`, `actor.pt` and
-`world_model.pt` to `~/supermimic-data/m0-full-20261214-1907/`, and the 40-clip packed
-LAFAN1 library to `~/supermimic-data/lafan1-packed/`. Those are the same paths the
-manual steps used before, so anything already pulled there is reused. Reruns skip
-everything already in place and start the viewer in seconds; the first start also
-compiles MuJoCo Warp kernels, which are cached for later runs. To use files you already
-have elsewhere, set `REPLAY_RUN_DIR` / `REPLAY_MOTION` in `.env` (R2 keys aren't needed then).
+**Every launch downloads fresh playback files from private R2**, even when identical
+files are cached. The current default is about 197 MiB: the selected run's `args.txt`,
+`actor.pt` and `world_model.pt` plus the 40-clip packed LAFAN1 library. No CSVs,
+individual NPZs, smoke pack, training logs or ONNX exports are needed. Replay stages
+the downloads under `REPLAY_DATA`, checks for a complete set, then updates the cache
+and plays from that launch's files. A failed transfer or incomplete set stops startup
+without falling back to stale files or replacing the previous cache. Use a local
+filesystem that supports hard links and leave room for one extra copy during refresh.
+`check` verifies local prerequisites and settings, not remote access or port availability.
+
+**Local inputs.** Set `REPLAY_RUN_DIR` for an existing checkpoint directory, or
+`REPLAY_MOTION` for an existing pack or one `.npz`. Each explicit path skips its own
+download and is never populated from R2. Set **both** to replay without rclone or R2
+credentials, including when reusing the default cache:
+
+```bash
+REPLAY_RUN_DIR="$HOME/supermimic-data/m0-full-20261214-1907" \
+REPLAY_MOTION="$HOME/supermimic-data/lafan1-packed" \
+./infra/replay.sh
+```
+
+The first run still needs the pinned upstream repos in `~/supermimic_ws` and their
+uv environment (`uv sync --locked`, a few GB, mostly torch). Subsequent launches
+reuse the pins and compiled MuJoCo Warp kernels. For fully offline replay, prepare
+the repos and dependencies first, then use both local paths and `UV_OFFLINE=1`.
 
 **Browser.** When the viewer answers, the script opens `http://127.0.0.1:8080` in your
 default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.

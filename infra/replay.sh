@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Replay the M0 checkpoint locally in upstream's MuJoCo/Viser viewer: one command.
 #
-#   cp .env.example .env      # once; fill in R2_* only if the run must be pulled
-#   ./infra/replay.sh         # pins upstream, syncs its uv env, pulls what is missing, opens the viewer
+#   cp .env.example .env      # once; fill in R2_* or set both local paths
+#   ./infra/replay.sh         # pins upstream, syncs its uv env, refreshes R2 assets, opens the viewer
 #   ./infra/replay.sh check   # prerequisites, config and files only; no network, no changes
 #
 # Settings come from the environment, then .env (repo root, or REPLAY_ENV_FILE), then defaults.
@@ -50,6 +50,7 @@ load_env() {  # load_env FILE: KEY=VALUE lines; the environment wins over the fi
 
 ENV_FILE=${REPLAY_ENV_FILE:-$RL/.env}
 load_env "$ENV_FILE"
+export -n R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
 
 SM_WS=${SUPERMIMIC_WS:-$HOME/supermimic_ws}
 DATA=${REPLAY_DATA:-$HOME/supermimic-data}
@@ -63,6 +64,7 @@ if [ -n "${UV_CACHE_DIR:-}" ]; then export UV_CACHE_DIR; fi
 export PATH="$HOME/.local/bin:$PATH"
 SM=$SM_WS/supermimic
 OPENER_PID=""
+STAGE=""
 
 pin() {  # pin NAME FIELD from pins.json (no python needed)
   tr -d '\n ' < "$RL/pins.json" | grep -o "\"$1\":{[^}]*}" | grep -o "\"$2\":\"[^\"]*\"" | cut -d'"' -f4
@@ -117,16 +119,31 @@ check_settings() {
   case "$OPEN_BROWSER" in 0 | 1) ;; *) die "REPLAY_OPEN_BROWSER must be 0 or 1" ;; esac
 }
 
-check_pull() {  # fail early, before any download, when missing files cannot be pulled
+check_pull() {
   local missing
-  if have_run && have_motion; then return 0; fi
+  if [ -n "${REPLAY_RUN_DIR:-}" ]; then
+    have_run || die "no checkpoint at REPLAY_RUN_DIR=$RUN_DIR (needs args.txt and actor.pt with world_model.pt under logs/*/*/)"
+    say "local checkpoint $RUN_DIR"
+  else
+    case "$RUN_NAME" in .|..|*/*|lafan1-packed) die "REPLAY_RUN must name a single run directory" ;; esac
+    say "todo  checkpoint $RUN_DIR: refresh from R2"
+  fi
+  if [ -n "${REPLAY_MOTION:-}" ]; then
+    have_motion || die "no motions at REPLAY_MOTION=$MOTION (a packed directory with motion_names.json, or one .npz)"
+    say "local motions $MOTION"
+    [ -z "${REPLAY_RUN_DIR:-}" ] || return 0
+  else
+    say "todo  motions $MOTION: refresh from R2"
+  fi
+  if [[ "$RUN_DIR" -ef "$MOTION" ]]; then die "checkpoint and motion paths must be separate"; fi
   missing=$(r2_missing)
   if [ -n "$missing" ]; then
     have_run || say "no checkpoint at $RUN_DIR (needs args.txt, and actor.pt with world_model.pt under logs/*/*/)"
     have_motion || say "no motions at $MOTION (a packed directory with motion_names.json, or one .npz)"
-    die "set $missing in $ENV_FILE to pull them from R2, or point REPLAY_RUN_DIR / REPLAY_MOTION at local copies"
+    die "set $missing in $ENV_FILE to refresh from R2 on every launch, or set both REPLAY_RUN_DIR and REPLAY_MOTION for local replay"
   fi
   command -v rclone >/dev/null || die "rclone is needed to pull from R2 (brew install rclone)"
+  say "ok    R2 settings and rclone present (R2 not contacted)"
 }
 
 port_busy() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; }
@@ -159,17 +176,26 @@ r2() {  # r2 sync.sh-args...: a subshell, so the R2 keys reach rclone and nothin
 }
 
 pull() {
-  if ! have_run; then
-    say "pulling supermimic/runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) to $RUN_DIR"
+  local run_cache="" pack_cache=""
+  if [ -n "${REPLAY_RUN_DIR:-}" ] && [ -n "${REPLAY_MOTION:-}" ]; then return 0; fi
+  mkdir -p "$DATA"
+  STAGE=$(mktemp -d "$DATA/.replay.XXXXXXXX")
+  if [ -z "${REPLAY_RUN_DIR:-}" ]; then
+    say "refreshing supermimic/runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) from R2"
+    run_cache=$RUN_NAME
+    RUN_DIR=$STAGE/$RUN_NAME
     r2 pull "supermimic/runs/$RUN_NAME" "$RUN_DIR" \
-      --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt'
-    have_run || die "R2 has no args.txt, or no actor.pt with world_model.pt, under supermimic/runs/$RUN_NAME"
+      --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt' ||
+      die "R2 checkpoint refresh failed; not launching with cached files"
   fi
-  if ! have_motion; then
-    say "pulling supermimic/motions/lafan1/packed to $MOTION"
-    r2 pull supermimic/motions/lafan1/packed "$MOTION"
-    have_motion || die "R2 has no motion_names.json under supermimic/motions/lafan1/packed"
+  if [ -z "${REPLAY_MOTION:-}" ]; then
+    say "refreshing supermimic/motions/lafan1/packed from R2"
+    pack_cache=lafan1-packed
+    MOTION=$STAGE/$pack_cache
+    r2 pull supermimic/motions/lafan1/packed "$MOTION" --include '/*.npy' --include '/*.json' ||
+      die "R2 motion refresh failed; not launching with cached files"
   fi
+  uv run --locked --project "$SM" python -B "$RL/infra/cache_replay.py" "$STAGE" "$run_cache" "$pack_cache"
 }
 
 open_when_ready() {  # background: open the browser once the viewer answers
@@ -189,10 +215,13 @@ open_when_ready() {  # background: open the browser once the viewer answers
   OPENER_PID=$!
 }
 
-stop_opener() { if [ -n "$OPENER_PID" ]; then kill "$OPENER_PID" 2>/dev/null || true; fi; }
+cleanup() {
+  if [ -n "$OPENER_PID" ]; then kill "$OPENER_PID" 2>/dev/null || true; fi
+  if [ -n "$STAGE" ]; then rm -rf -- "$STAGE"; fi
+}
 
 check() {
-  local todo=0 name sha
+  local name sha
   check_platform
   check_settings
   for name in supermimic mjlab_research; do
@@ -203,11 +232,7 @@ check() {
       say "todo  $name: will be checked out at ${sha:0:7} in $SM_WS"
     fi
   done
-  if have_run; then say "ok    checkpoint $RUN_DIR"; else say "todo  checkpoint $RUN_DIR: from R2"; todo=1; fi
-  if have_motion; then say "ok    motions $MOTION"; else say "todo  motions $MOTION: from R2"; todo=1; fi
   check_pull
-  if [ $todo = 1 ]; then say "ok    R2 settings and rclone present (R2 not contacted)"; fi
-  if port_busy; then die "port $PORT is in use; stop what uses it or set REPLAY_PORT"; fi
   say "ready: ./infra/replay.sh opens the viewer at http://127.0.0.1:$PORT"
 }
 
@@ -220,10 +245,10 @@ run() {
   checkout supermimic
   say "uv sync --locked (quick when nothing changed)"
   uv sync --locked --quiet --project "$SM"
+  trap cleanup EXIT
   pull
   say "starting the viewer on $DEVICE; the first start compiles MuJoCo Warp kernels (cached for reruns)"
   say "viewer: http://127.0.0.1:$PORT (pick a clip in the motion dropdown); Ctrl-C stops"
-  trap stop_opener EXIT
   open_when_ready
   env -u R2_ACCESS_KEY_ID -u R2_SECRET_ACCESS_KEY \
     uv run --locked --project "$SM" python "$RL/infra/replay.py" "$RUN_DIR" \
