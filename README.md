@@ -43,6 +43,7 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
 | `infra/replay.py` | Play a saved actor against local motion clips in upstream's MuJoCo/Viser viewer, without W&B |
 | `infra/replay.sh`, `.env.example` | The one-command local replay: pinned upstream, its uv env, the R2 pull of what is missing, then `replay.py` |
+| `infra/evaluate.py` | Score the saved M0 actor from fixed starts on every packed LAFAN1 clip in local CPU MuJoCo |
 | `tests/` | CPU-only tests, run in CI |
 | `archive/g1-training/` | Parked |
 
@@ -142,6 +143,45 @@ read-only token scoped to the `bws-supermimic` bucket.
 Use the PyTorch checkpoint for this: the ONNX export contains only one baked-in
 reference clip. Under the hood the script runs `infra/replay.py RUN --motion MOTION`
 in the pinned upstream environment.
+
+## Evaluate M0 locally
+
+After the replay setup above, run this from `rl-training` with the cached full checkpoint
+and 40-clip library. It uses the same pinned environment, not the browser or a GPU:
+
+```bash
+~/supermimic_ws/supermimic/.venv/bin/python infra/evaluate.py \
+  ~/supermimic-data/m0-full-20261214-1907 --motion ~/supermimic-data/lafan1-packed
+```
+
+The script writes a private `evaluation.csv` beside the run's `args.txt`. Use `--output`
+to choose another **new** file outside Git. Nothing is downloaded, uploaded or trained.
+Expect a longer wait than viewer startup: all clips run in parallel until the longest
+surviving clip ends. Compare reports on the same library, pins and device.
+
+Each row scores one simulation, starting in the first reference pose and velocity
+(not from standing), with the first sensor observation repeated to seed actor history.
+Foot friction is fixed at 1.0; pose, velocity, joint, center-of-mass and encoder perturbations
+are zero. The 10-second training timeout is omitted so a trial can cover the entire clip.
+The tracking termination rules stay on.
+
+- `steps` counts scored transitions including the last one. `budget` is the clip's frame
+  count minus one: frame zero initializes the robot, frame one is the first target.
+  `stop` reports all triggered terms. `motion_end` alone means completion; `anchor_pos`
+  and `anchor_ori` indicate pelvis tracking failures. `early` means steps below budget.
+- `fall_proxy` flags the simulated pelvis dropping more than the task's height threshold
+  (0.25 m) **below the reference**. It is not a count of ground contacts or intentional
+  falls in the motion, and an orientation failure alone does not trigger it.
+- `mpkpe_m` is mean global key-body position error in meters over scored steps, sampled
+  with mjlab's reward before any automatic reset. It includes drift. Compare it with
+  `root_relative_mpkpe_m`, which aligns the reference to the simulated pelvis's horizontal
+  position and heading, retaining height and pose error.
+- `normalized_return` divides summed reward by `budget × 0.1` (M0's maximum step reward).
+  Unplayed steps earn zero. This full-clip score is not the training curve's 10-second
+  return. `actor_sha256` identifies the checkpoint.
+
+These are simulated results on training motions, not evidence of unseen-motion tracking,
+safe entry or exit, or physical joint readings.
 
 ## Milestone 1: local BONES-SEED pilot
 
