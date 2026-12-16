@@ -66,6 +66,7 @@ if [ -n "${UV_CACHE_DIR:-}" ]; then export UV_CACHE_DIR; fi
 export PATH="$HOME/.local/bin:$PATH"
 SM=$SM_WS/supermimic
 OPENER_PID=""
+STAGE=""
 
 pin() {  # pin NAME FIELD from pins.json (no python needed)
   tr -d '\n ' < "$RL/pins.json" | grep -o "\"$1\":{[^}]*}" | grep -o "\"$2\":\"[^\"]*\"" | cut -d'"' -f4
@@ -75,7 +76,8 @@ have_run() {  # args.txt, and a world model beside the newest actor.pt (the one 
   local actor newest=""
   [ -f "$RUN_DIR/args.txt" ] || return 1
   for actor in "$RUN_DIR"/logs/*/*/actor.pt; do [ -f "$actor" ] && newest=$actor; done
-  [ -n "$newest" ] && [ -f "$(dirname "$newest")/world_model.pt" ]
+  [ -n "$newest" ] && [ -f "$(dirname "$newest")/world_model.pt" ] || return 1
+  [ -n "${REPLAY_RUN_DIR:-}" ] || { [ -s "$RUN_DIR/args.txt" ] && [ -s "$newest" ] && [ -s "$(dirname "$newest")/world_model.pt" ]; }
 }
 have_motion() {
   local file
@@ -121,15 +123,21 @@ check_settings() {
 }
 
 check_pull() {  # fail early, before any download, when missing files cannot be pulled
-  if have_run && have_motion; then return 0; fi
+  if [ -z "${REPLAY_RUN_DIR:-}" ]; then
+    case "$RUN_NAME" in . | .. | */* | lafan1-packed) die "REPLAY_RUN must be one run name" ;; esac
+  fi
   [ -z "${REPLAY_RUN_DIR:-}" ] || have_run || die "no complete checkpoint at REPLAY_RUN_DIR=$RUN_DIR"
   [ -z "${REPLAY_MOTION:-}" ] || have_motion || die "no local pack or clip at REPLAY_MOTION=$MOTION"
-  case "$RUN_NAME" in . | .. | */*) die "REPLAY_RUN must be one run name" ;; esac
+  if [[ "$RUN_DIR" -ef "$MOTION" ]]; then die "checkpoint and motion paths must be separate"; fi
+  if have_run; then say "ok    checkpoint $RUN_DIR"; else say "todo  checkpoint $RUN_DIR"; fi
+  if have_motion; then say "ok    motions $MOTION"; else say "todo  motions $MOTION"; fi
+  if have_run && have_motion; then return 0; fi
   if [ -z "${HF_TOKEN:-}" ]; then
     have_run || say "no checkpoint at $RUN_DIR (needs args.txt, and actor.pt with world_model.pt under logs/*/*/)"
     have_motion || say "no motions at $MOTION (needs the complete LAFAN1 pack)"
     die "set HF_TOKEN in $ENV_FILE to pull from the private HF bucket, or point REPLAY_RUN_DIR / REPLAY_MOTION at local copies"
   fi
+  say "ok    HF_TOKEN present (bucket not contacted)"
 }
 
 port_busy() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; }
@@ -155,19 +163,27 @@ checkout() {  # checkout NAME: SM_WS/NAME at the pinned commit, cloned once
 }
 
 pull() {
-  local file filters=()
-  if ! have_run; then
-    say "pulling runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) to $RUN_DIR"
+  local run_cache="" pack_cache="" file filters=()
+  if have_run && have_motion; then return 0; fi
+  mkdir -p "$DATA"
+  STAGE=$(mktemp -d "$DATA/.replay.XXXXXXXX")
+  if [ -z "${REPLAY_RUN_DIR:-}" ] && ! have_run; then
+    say "pulling runs/$RUN_NAME (args.txt, actor.pt, world_model.pt)"
+    run_cache=$RUN_NAME
+    RUN_DIR=$STAGE/$RUN_NAME
     HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" pull "runs/$RUN_NAME" "$RUN_DIR" \
-      --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt'
-    have_run || die "no complete checkpoint under runs/$RUN_NAME"
+      --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt' ||
+      die "HF checkpoint download failed; not launching with cached files"
   fi
-  if ! have_motion; then
-    say "pulling library/lafan1/packed to $MOTION"
+  if [ -z "${REPLAY_MOTION:-}" ] && ! have_motion; then
+    say "pulling library/lafan1/packed"
+    pack_cache=lafan1-packed
+    MOTION=$STAGE/$pack_cache
     for file in "${PACK[@]}"; do filters+=(--include "/$file"); done
-    HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" pull library/lafan1/packed "$MOTION" "${filters[@]}"
-    have_motion || die "incomplete pack under library/lafan1/packed"
+    HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" pull library/lafan1/packed "$MOTION" "${filters[@]}" ||
+      die "HF motion download failed; not launching with cached files"
   fi
+  uv run --locked --project "$SM" python -B "$RL/infra/cache_replay.py" "$STAGE" "$run_cache" "$pack_cache"
 }
 
 open_when_ready() {  # background: open the browser once the viewer answers
@@ -187,10 +203,13 @@ open_when_ready() {  # background: open the browser once the viewer answers
   OPENER_PID=$!
 }
 
-stop_opener() { if [ -n "$OPENER_PID" ]; then kill "$OPENER_PID" 2>/dev/null || true; fi; }
+cleanup() {
+  if [ -n "$OPENER_PID" ]; then kill "$OPENER_PID" 2>/dev/null || true; fi
+  if [ -n "$STAGE" ]; then rm -rf -- "$STAGE"; fi
+}
 
 check() {
-  local todo=0 name sha
+  local name sha
   check_platform
   check_settings
   for name in supermimic mjlab_research; do
@@ -201,11 +220,7 @@ check() {
       say "todo  $name: will be checked out at ${sha:0:7} in $SM_WS"
     fi
   done
-  if have_run; then say "ok    checkpoint $RUN_DIR"; else say "todo  checkpoint $RUN_DIR"; todo=1; fi
-  if have_motion; then say "ok    motions $MOTION"; else say "todo  motions $MOTION"; todo=1; fi
   check_pull
-  if [ $todo = 1 ]; then say "ok    HF_TOKEN present (bucket not contacted)"; fi
-  if port_busy; then die "port $PORT is in use; stop what uses it or set REPLAY_PORT"; fi
   say "ready: ./infra/replay.sh opens the viewer at http://127.0.0.1:$PORT"
 }
 
@@ -218,10 +233,10 @@ run() {
   checkout supermimic
   say "uv sync --locked (quick when nothing changed)"
   uv sync --locked --quiet --project "$SM"
+  trap cleanup EXIT
   pull
   say "starting the viewer on $DEVICE; the first start compiles MuJoCo Warp kernels (cached for reruns)"
   say "viewer: http://127.0.0.1:$PORT (pick a clip in the motion dropdown); Ctrl-C stops"
-  trap stop_opener EXIT
   open_when_ready
   uv run --locked --project "$SM" python "$RL/infra/replay.py" "$RUN_DIR" \
     --motion "$MOTION" --device "$DEVICE" --port "$PORT"

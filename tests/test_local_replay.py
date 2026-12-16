@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,18 +33,33 @@ if [[ $* == *bucket.py* ]]; then
   echo "bucket $*" >> "$FAKE/calls"
   [ "$HF_TOKEN" = "$FAKE_SECRET" ] || exit 9
   src=$2; dst=$3; shift 3
+  [ ! -e "$dst" ] || exit 10
+  version=${FAKE_VERSION:-first}
   case "$src" in
     runs/*) mkdir -p "$dst/logs/task/2026-12-14_19-11-12"; d="$dst/logs/task/2026-12-14_19-11-12"
-            touch "$dst/args.txt" "$d/actor.pt" "$d/world_model.pt" ;;
+            echo "$version" > "$dst/args.txt"
+            echo "$version" > "$d/actor.pt"
+            if [ "$FAKE_FAIL" != checkpoint ]; then echo "$version" > "$d/world_model.pt"; fi ;;
     library/lafan1/packed) mkdir -p "$dst"
-            while [ "$1" = --include ]; do echo '[]' > "$dst$2"; shift 2; done ;;
+            while [ "$1" = --include ]; do echo "$version" > "$dst$2"; shift 2; done
+            echo "[\\"$version\\"]" > "$dst/motion_names.json"
+            echo '["hip"]' > "$dst/joint_names.json"
+            case "$FAKE_FAIL" in
+              transfer) exit 2 ;;
+              motion) rm "$dst/joint_vel.npy" ;;
+              empty) echo '[]' > "$dst/motion_names.json" ;;
+            esac ;;
     *) exit 10 ;;
   esac
   exit 0
 fi
 [ -z "$HF_TOKEN" ] || exit 9
+if [[ "$7" == */cache_replay.py ]]; then exec "$FAKE_PYTHON" -B "${@:7}"; fi
 echo "uv $*" >> "$FAKE/calls"
-case "$1" in run) sleep "${FAKE_UV_RUN_S:-0}" ;; esac
+if [ "$1" = run ]; then
+  test -f "$7/args.txt" && test -e "$9" || exit 8
+  sleep "${FAKE_UV_RUN_S:-0}"
+fi
 env | grep -c '^HF_TOKEN=' > "$FAKE/uv_hf_vars" || true
 """
 
@@ -86,6 +102,7 @@ def replay(home, *args, env_file="", **env):
         HOME=str(home),
         FAKE=str(home / "fake"),
         FAKE_SECRET=SECRET,
+        FAKE_PYTHON=sys.executable,
         PATH=f"{home}/fake/bin:{e['PATH']}",
         REPLAY_ENV_FILE=str(home / ".env"),
         REPLAY_OPEN_BROWSER="0",
@@ -102,9 +119,11 @@ def calls(home):
 
 
 HF = f"HF_TOKEN={SECRET}\n"
+RUN = "m0-full-20261214-1907"
+PACK = "lafan1-packed"
 
 
-def test_first_run_pins_syncs_pulls_and_launches_then_a_rerun_reuses_everything(home):
+def test_first_run_pins_syncs_pulls_and_launches_then_a_rerun_reuses_pins_and_refreshes_data(home):
     r = replay(home, env_file=HF)
     assert r.returncode == 0, r.stderr
     log = calls(home)
@@ -115,22 +134,106 @@ def test_first_run_pins_syncs_pulls_and_launches_then_a_rerun_reuses_everything(
     assert len(pulls) == 2
     assert "pull runs/m0-full-20261214-1907" in pulls[0]
     assert "--include /args.txt" in pulls[0] and "world_model.pt" in pulls[0]
-    assert f"pull library/lafan1/packed {home}/supermimic-data/lafan1-packed" in pulls[1]
+    assert "pull library/lafan1/packed " in pulls[1]
     assert "--include /motion_names.json" in pulls[1] and pulls[1].count("--include") == 10
     (launch,) = [c for c in log if c.startswith("uv run")]
-    assert (
-        f"{home}/supermimic-data/m0-full-20261214-1907 --motion {home}/supermimic-data/lafan1-packed"
-        in launch
-    )
+    data = home / "supermimic-data"
+    stage = Path(pulls[0].split()[3]).parent
+    assert stage.parent == data and not stage.exists()
+    assert f"{stage}/{RUN} --motion {stage}/{PACK}" in launch
     assert launch.endswith("--device cpu --port 8080")
     assert (home / "fake" / "uv_hf_vars").read_text().strip() == "0"
 
     (home / "fake" / "calls").unlink()
-    r = replay(home)
+    r = replay(home, env_file=HF, FAKE_VERSION="fresh")
     assert r.returncode == 0, r.stderr
     log = calls(home)
     assert not [c for c in log if c.startswith(("git clone", "git -C", "bucket")) and "rev-parse" not in c]
-    assert [c for c in log if c.startswith("uv run")]
+    assert any(f"{data}/{RUN} --motion {data}/{PACK}" in c for c in log if c.startswith("uv run"))
+    assert (data / RUN / "args.txt").read_text().strip() == "first"
+
+    local_actor = data / RUN / "logs" / "task" / "2099" / "actor.pt"
+    local_actor.parent.mkdir()
+    local_actor.write_text("local only")
+    extra = data / PACK / "notes.txt"
+    extra.write_text("keep")
+    (data / PACK / "joint_vel.npy").unlink()
+    (home / "fake" / "calls").unlink()
+    r = replay(home, env_file=HF, FAKE_VERSION="fresh")
+    assert r.returncode == 0, r.stderr
+    log = calls(home)
+    assert not [c for c in log if c.startswith(("git clone", "git -C")) and "rev-parse" not in c]
+    pulls = [c for c in log if c.startswith("bucket pull")]
+    assert len(pulls) == 2
+    stage2 = Path(pulls[0].split()[3]).parent
+    assert stage2 != stage and not stage2.exists()
+    assert any(f"{stage2}/{RUN} --motion {stage2}/{PACK}" in c for c in log if c.startswith("uv run"))
+    assert (data / RUN / "args.txt").read_text().strip() == "fresh"
+    assert (data / PACK / "joint_pos.npy").read_text().strip() == "fresh"
+    assert local_actor.read_text() == "local only" and extra.read_text() == "keep"
+
+
+@pytest.mark.parametrize("failure", ["checkpoint", "motion", "empty", "transfer"])
+def test_failed_refresh_does_not_launch_or_replace_either_cache(home, failure):
+    assert replay(home, env_file=HF).returncode == 0
+    data = home / "supermimic-data"
+    (data / RUN / "args.txt").unlink()
+    (data / PACK / "fps.npy").unlink()
+    before = {p: p.read_bytes() for p in data.rglob("*") if p.is_file()}
+    (home / "fake" / "calls").unlink()
+    r = replay(home, env_file=HF, FAKE_VERSION="fresh", FAKE_FAIL=failure)
+    assert r.returncode != 0 and "HF" in r.stderr
+    assert not any(c.startswith("uv run") for c in calls(home))
+    assert not list(data.glob(".replay.*"))
+    assert {p: p.read_bytes() for p in data.rglob("*") if p.is_file()} == before
+
+
+def test_cache_write_error_rolls_back_and_cannot_follow_a_symlink(home):
+    assert replay(home, env_file=HF).returncode == 0
+    data = home / "supermimic-data"
+    next((data / RUN).rglob("world_model.pt")).unlink()
+    (data / PACK / "fps.npy").unlink()
+    (data / PACK).rename(home / "personal")
+    (data / PACK).symlink_to(home / "personal")
+    r = replay(home, env_file=HF, FAKE_VERSION="fresh")
+    assert r.returncode != 0 and "symlink" in r.stderr
+    assert (data / RUN / "args.txt").read_text().strip() == "first"
+    assert (home / "personal" / "joint_pos.npy").read_text().strip() == "first"
+
+
+def test_check_is_read_only_and_cached_defaults_need_no_token(home):
+    r = replay(home, "check", env_file=HF)
+    assert r.returncode == 0 and r.stdout.count("bucket not contacted") == 1
+    assert calls(home) == [] and not (home / "fake" / "curls").exists()
+    data = home / "supermimic-data"
+    assert not data.exists()
+    assert replay(home, env_file=HF).returncode == 0
+    (home / "fake" / "calls").unlink()
+    for args in [(), ("check",)]:
+        r = replay(home, *args)
+        assert r.returncode == 0, r.stderr
+        assert not any(c.startswith("bucket") for c in calls(home))
+    r = replay(home, REPLAY_RUN_DIR=str(data / RUN), REPLAY_MOTION=str(data / PACK))
+    assert r.returncode == 0 and not any(c.startswith("bucket") for c in calls(home))
+
+
+@pytest.mark.parametrize("setting", ["REPLAY_RUN_DIR", "REPLAY_MOTION"])
+def test_explicit_paths_never_pull_even_when_missing_or_equal_to_defaults(home, setting):
+    path = home / "supermimic-data" / (RUN if setting == "REPLAY_RUN_DIR" else PACK)
+    local = {setting: str(path)}
+    r = replay(home, env_file=HF, **local)
+    assert r.returncode == 1 and setting in r.stderr
+    assert calls(home) == [] and not path.exists()
+    assert replay(home, env_file=HF).returncode == 0
+    before = {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
+    if setting == "REPLAY_RUN_DIR":
+        (home / "supermimic-data" / PACK / "fps.npy").unlink()
+    (home / "fake" / "calls").unlink()
+    r = replay(home, env_file=HF, REPLAY_RUN="another-run", FAKE_VERSION="fresh", **local)
+    assert r.returncode == 0, r.stderr
+    (pull,) = [c for c in calls(home) if c.startswith("bucket pull")]
+    assert ("library/lafan1/packed" if setting == "REPLAY_RUN_DIR" else "runs/another-run") in pull
+    assert {p: p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.parametrize("origin", ["env", "file"])
@@ -261,6 +364,16 @@ def test_check_is_offline_and_incomplete_default_pack_is_retried(home):
     assert replay(home, env_file=HF).returncode == 0
     (pull,) = [c for c in calls(home) if c.startswith("bucket")]
     assert "pull library/lafan1/packed" in pull
+
+
+def test_empty_checkpoint_is_not_a_cache_hit(home):
+    assert replay(home, env_file=HF).returncode == 0
+    actor = next((home / "supermimic-data" / RUN).rglob("actor.pt"))
+    actor.write_bytes(b"")
+    (home / "fake" / "calls").unlink()
+    assert replay(home, env_file=HF).returncode == 0
+    (pull,) = [c for c in calls(home) if c.startswith("bucket")]
+    assert f"pull runs/{RUN}" in pull and actor.stat().st_size
 
 
 @pytest.mark.parametrize("setting", ["REPLAY_RUN_DIR", "REPLAY_MOTION"])
