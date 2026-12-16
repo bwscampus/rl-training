@@ -10,6 +10,7 @@
 #   supermimic_ws/mjlab_research/       pinned by pins.json (supermimic resolves it as ../mjlab_research)
 #   motions/  runs/  .cache/uv  .cache/uv-python
 set -euo pipefail
+export -n HF_TOKEN
 
 WS=${WS:-/workspace}
 RL_URL=${RL_URL:-https://github.com/bwscampus/rl-training.git}
@@ -46,7 +47,6 @@ for tool in git curl; do
   command -v $tool >/dev/null || { apt-get update -qq && apt-get install -y -qq git curl ca-certificates; break; }
 done
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
-command -v rclone >/dev/null || { command -v unzip >/dev/null || apt-get install -y -qq unzip; curl -fsSL https://rclone.org/install.sh | bash; }
 # On a bare CUDA image: EGL for mujoco's renderer (imported by mjlab's scripts), and a C/C++
 # compiler for torch.compile (inductor's CPU kernels and triton's launchers).
 dpkg -s libgl1 libegl1 build-essential >/dev/null 2>&1 || {
@@ -54,6 +54,10 @@ dpkg -s libgl1 libegl1 build-essential >/dev/null 2>&1 || {
 }
 
 checkout "$RL_URL" "$RL_REF" "$RL"
+if [ -n "${RUNPOD_POD_ID:-}${HF_TOKEN:-}" ]; then
+  HF_TOKEN=${HF_TOKEN:-} "$RL/infra/sync.sh" ls library/lafan1/packed >/dev/null
+  echo "[bootstrap] private HF bucket reachable"
+fi
 for name in supermimic mjlab_research; do
   checkout "$(pin $name url)" "$(pin $name sha)" "$SMWS/$name"
 done
@@ -63,9 +67,4 @@ done
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || echo "[bootstrap] no GPU visible"
 "$SMWS/supermimic/.venv/bin/python" -c "import torch; print('[bootstrap] torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 
-if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
-  # shellcheck source=infra/r2env.sh
-  source "$RL/infra/r2env.sh"
-  rclone lsd "r2:$R2_BUCKET" >/dev/null && echo "[bootstrap] R2 reachable: $R2_BUCKET"
-fi
 echo "[bootstrap] done"

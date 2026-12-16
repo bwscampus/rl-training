@@ -1,18 +1,11 @@
 #!/usr/bin/env bash
-# Copy between this machine and the R2 bucket. Nothing is ever deleted.
-#
-#   infra/sync.sh push LOCAL_PATH REMOTE_PATH   # e.g. push /workspace/motions/lafan1 supermimic/motions/lafan1
-#   infra/sync.sh pull REMOTE_PATH LOCAL_PATH [rclone filter flags, e.g. --include /args.txt]
-#   infra/sync.sh ls [REMOTE_PATH]
-#
-# REMOTE_PATH is relative to the bucket root.
+# Copy only. Run the bucket client separately from upstream's locked environment.
 set -euo pipefail
-# shellcheck source=infra/r2env.sh
-source "$(dirname "$0")/r2env.sh"
-cmd=${1:?push|pull|ls}
-case "$cmd" in
-  push) rclone copy --fast-list --transfers 8 --checksum --skip-links "${2:?}" "r2:$R2_BUCKET/${3:?}" ;;
-  pull) rclone copy --fast-list --transfers 8 --checksum --skip-links "r2:$R2_BUCKET/${2:?}" "${3:?}" "${@:4}" ;;
-  ls) rclone lsl "r2:$R2_BUCKET/${2:-}" ;;
-  *) echo "usage: $0 push|pull|ls ..." >&2; exit 2 ;;
+case "${HF_TOKEN:-}" in
+  "" | *'{{'*) echo "Set HF_TOKEN for the private SuperMimic bucket" >&2; exit 1 ;;
 esac
+infra=$(cd "$(dirname "$0")" && pwd)
+unset HF_ENDPOINT HF_DEBUG WANDB_API_KEY RUNPOD_API_KEY
+export HF_HUB_DISABLE_PROGRESS_BARS=1 HF_XET_LOG_DEST=/dev/null
+exec uv run --no-project --isolated --python 3.12 --with-requirements "$infra/requirements.txt" \
+  python -I "$infra/bucket.py" "$@"

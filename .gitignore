@@ -226,7 +226,7 @@ __marimo__/
 archive/g1-training/suites/*/runs/
 
 # Motion data, checkpoints and run outputs never go in git (LAFAN1 is CC BY-NC-ND,
-# BONES-SEED is licensed for academic use): they live on the pod's volume and in R2.
+# BONES-SEED is licensed for academic use): they live on the pod's volume and in the private HF bucket.
 *.npz
 *.npy
 *.csv

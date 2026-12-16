@@ -1,4 +1,4 @@
-"""Publish a complete R2 refresh without mixing local files into the viewer's staging directory."""
+"""Publish a complete HF refresh without mixing local files into the viewer's staging directory."""
 
 import json
 import sys
@@ -29,11 +29,11 @@ def replay_files(stage: Path, run: str, pack: str) -> list[Path]:
         files.extend(stage / pack / name for name in (*PACK_ARRAYS, "motion_names.json", "joint_names.json"))
     for file in files:
         if not file.is_file() or not file.stat().st_size:
-            raise SystemExit(f"incomplete R2 refresh: missing or empty {file.relative_to(stage)}")
+            raise SystemExit(f"incomplete HF refresh: missing or empty {file.relative_to(stage)}")
         if file.suffix == ".json":
             names = json.loads(file.read_text())
             if not isinstance(names, list) or not names:
-                raise SystemExit(f"invalid R2 motion pack: {file.name}")
+                raise SystemExit(f"invalid HF motion pack: {file.name}")
     return files
 
 
