@@ -2,17 +2,18 @@
 # Milestone 0 on one GPU pod: upstream train.py on Unitree's LAFAN1 retarget.
 #
 #   bash infra/m0.sh test     # upstream pytest
-#   bash infra/m0.sh prep     # LAFAN1 -> /workspace/motions/lafan1 (+ the one-clip smoke set), pushed to R2
+#   bash infra/m0.sh prep     # LAFAN1 -> /workspace/motions/lafan1 (+ local-only smoke set)
 #   bash infra/m0.sh smoke    # stock train.py on run1_subject5, 15 min
 #   bash infra/m0.sh full     # all 40 clips with the paper's deployable actor, 2 h
 #   bash infra/m0.sh all      # the four in order, then terminate the pod
 #
 # Every run lives in /workspace/runs/<name>/, outside every repo: train.py's logs/
 # (checkpoints) and wandb/, train.log, the commits, the command and nvidia-smi, the
-# return curve and export/ (actor.onnx). It is pushed to
-# r2:$R2_BUCKET/supermimic/runs/<name>/ every SYNC_EVERY_S and once more at the end.
-# W&B is online when WANDB_API_KEY is set, offline otherwise.
+# return curve and export/ (actor.onnx). Full runs go to runs/<name>/ in the
+# private HF bucket every SYNC_EVERY_S and once more at the end.
+# W&B is online for full runs when WANDB_API_KEY is set, offline otherwise.
 set -uo pipefail
+export -n HF_TOKEN
 
 WS=${WS:-/workspace}
 RL=${RL:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -23,12 +24,15 @@ TASK=SuperMimic-GenCoord-G1
 SMOKE_S=${SMOKE_S:-900}
 FULL_S=${FULL_S:-7200}
 SYNC_EVERY_S=${SYNC_EVERY_S:-600}
-if [ -n "${WANDB_API_KEY:-}" ]; then
+if [ "${1:-}" = smoke ]; then
+  unset WANDB_API_KEY
+  export WANDB_MODE=offline
+elif [ -n "${WANDB_API_KEY:-}" ]; then
   export WANDB_MODE=${WANDB_MODE:-online}
 else
   export WANDB_MODE=${WANDB_MODE:-offline}
 fi
-# train.log is read while the run goes (curve.py, R2 syncs): no block buffering.
+# train.log is read while the run goes (curve.py, bucket syncs): no block buffering.
 export PYTHONUNBUFFERED=1
 # torch.compile and triton caches on the volume: the next run (or pod) skips most of the compile.
 export TORCHINDUCTOR_CACHE_DIR=${TORCHINDUCTOR_CACHE_DIR:-$WS/.cache/torchinductor}
@@ -36,8 +40,7 @@ export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-$WS/.cache/triton}
 export UV_CACHE_DIR=${UV_CACHE_DIR:-$WS/.cache/uv}
 export UV_PYTHON_INSTALL_DIR=${UV_PYTHON_INSTALL_DIR:-$WS/.cache/uv-python}
 export PATH="$HOME/.local/bin:$PATH"
-SYNC="$RL/infra/sync.sh"
-have_r2() { [ -n "${R2_ACCESS_KEY_ID:-}" ]; }
+publish() { HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" push "$@"; }
 upy() { uv run --project "$SM" python "$@"; }
 
 train() {  # train NAME SECONDS train.py-args...
@@ -51,8 +54,18 @@ train() {  # train NAME SECONDS train.py-args...
   echo "train.py $TASK $* (WANDB_MODE=$WANDB_MODE)" > "$dir/command.txt"
   printf '%s\n' "$TASK" "$@" > "$dir/args.txt"
   local syncer=""
-  if have_r2; then
-    ( while sleep "$SYNC_EVERY_S"; do "$SYNC" push "$dir" "supermimic/runs/$name" >/dev/null 2>&1; done ) &
+  if [[ $name == m0-full-* && -n ${HF_TOKEN:-} ]]; then
+    (
+      timer=""
+      trap 'if [ -n "$timer" ]; then kill "$timer" 2>/dev/null; fi; exit 0' TERM
+      while true; do
+        sleep "$SYNC_EVERY_S" &
+        timer=$!
+        wait "$timer" || exit
+        timer=""
+        publish "$dir" "runs/$name" || echo "[m0] $name periodic HF push failed" >&2
+      done
+    ) &
     syncer=$!
   fi
   date -u +%FT%TZ > "$dir/started"
@@ -72,9 +85,10 @@ train() {  # train NAME SECONDS train.py-args...
     tail -2 "$dir/export.log"
     [ "$xrc" -eq 0 ] || { echo "[m0] $name export failed ($xrc)"; ok=1; }
   fi
-  if [ -n "$syncer" ]; then pkill -P "$syncer" 2>/dev/null; kill "$syncer" 2>/dev/null; fi
-  if have_r2; then
-    "$SYNC" push "$dir" "supermimic/runs/$name" || { echo "[m0] $name final R2 push failed"; ok=1; }
+  if [ -n "$syncer" ]; then
+    kill "$syncer" 2>/dev/null
+    wait "$syncer"
+    publish "$dir" "runs/$name" || { echo "[m0] $name final HF push failed"; ok=1; }
   fi
   echo "[m0] $name exit $rc (124 = stopped at the time limit)"
   tail -3 "$dir/curve.txt"
@@ -82,13 +96,18 @@ train() {  # train NAME SECONDS train.py-args...
 }
 
 stamp=$(date -u +%Y%m%d-%H%M)
+if [[ ${1:-} == prep || ${1:-} == full ]] && [ -n "${RUNPOD_POD_ID:-}" ]; then
+  case "${HF_TOKEN:-}" in
+    "" | *'{{'*) echo "[m0] set Runpod secret HF_TOKEN before prep or full" >&2; exit 1 ;;
+  esac
+fi
 case "${1:?test|prep|smoke|full|all}" in
   test) (cd "$SM" && uv run pytest -q) ;;
   prep)
     upy "$RL/infra/prep_lafan.py" --out "$MOTIONS/lafan1" || exit 1
     upy "$RL/infra/prep_lafan.py" --out "$MOTIONS/lafan1_run1_subject5" --clips run1_subject5 || exit 1
-    if have_r2; then
-      "$SYNC" push "$MOTIONS/lafan1" supermimic/motions/lafan1 && "$SYNC" push "$MOTIONS/lafan1_run1_subject5" supermimic/motions/lafan1_run1_subject5
+    if [ -n "${HF_TOKEN:-}" ]; then
+      publish "$MOTIONS/lafan1" library/lafan1
     fi
     ;;
   smoke)
@@ -101,7 +120,7 @@ case "${1:?test|prep|smoke|full|all}" in
     train "m0-full-$stamp" "$FULL_S" --motion-file "$MOTIONS/lafan1/packed" \
       --runner.actor-obs proprio --runner.history-length 10 --runner.max-iterations 320000 ;;
   all)
-    bash "$0" test && bash "$0" prep && bash "$0" smoke && bash "$0" full
+    bash "$0" test && HF_TOKEN=${HF_TOKEN:-} bash "$0" prep && bash "$0" smoke && HF_TOKEN=${HF_TOKEN:-} bash "$0" full
     rc=$?
     if [ -n "${RUNPOD_API_KEY:-}" ] && [ -n "${RUNPOD_POD_ID:-}" ]; then
       echo "[m0] terminating pod $RUNPOD_POD_ID"

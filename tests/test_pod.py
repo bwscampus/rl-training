@@ -16,26 +16,29 @@ def test_detached_job_returns_at_once_and_records_its_exit_code(tmp_path, monkey
 
 def test_only_set_secrets_are_forwarded_with_the_pod_id():
     env = pod.forwarded_env(
-        "pod1", {"R2_BUCKET": "b", "WANDB_API_KEY": "k", "HOME": "/root", "R2_ACCOUNT_ID": ""}
+        "pod1", {"HF_TOKEN": "local", "WANDB_API_KEY": "k", "HOME": "/root", "WANDB_ENTITY": ""}
     )
-    assert env == {"R2_BUCKET": "b", "WANDB_API_KEY": "k", "RUNPOD_POD_ID": "pod1"}
+    assert env == {"WANDB_API_KEY": "k", "RUNPOD_POD_ID": "pod1"}
 
 
 def test_pod_mounts_the_volume_at_workspace_on_one_gpu():
     body = pod.pod_body("m0", "vol1")
     assert body["mounts"] == {"network": [{"volumeId": "vol1", "path": "/workspace"}]}
     assert body["gpu"]["count"] == 1 and body["gpu"]["id"] == pod.GPU
-    assert body["env"]["R2_SECRET_ACCESS_KEY"] == "{{ RUNPOD_SECRET_R2_SECRET_ACCESS_KEY }}"
+    assert body["env"]["HF_TOKEN"] == "{{ RUNPOD_SECRET_HF_TOKEN }}"
 
 
-def test_pod_env_references_secrets_and_never_holds_their_values():
-    env = pod.pod_env({"R2_BUCKET": "b", "R2_ACCOUNT_ID": "a", "R2_SECRET_ACCESS_KEY": "real"})
-    assert env == {
-        "R2_ACCESS_KEY_ID": "{{ RUNPOD_SECRET_R2_ACCESS_KEY_ID }}",
-        "R2_SECRET_ACCESS_KEY": "{{ RUNPOD_SECRET_R2_SECRET_ACCESS_KEY }}",
-        "R2_ACCOUNT_ID": "a",
-        "R2_BUCKET": "b",
-    }
+def test_pod_env_references_secrets_and_never_holds_their_values(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "local")
+    assert pod.pod_body("m0", "vol1")["env"] == {"HF_TOKEN": "{{ RUNPOD_SECRET_HF_TOKEN }}"}
+
+
+def test_pod_commands_do_not_print_env(monkeypatch, capsys):
+    monkeypatch.setattr(pod, "call", lambda *args: {"id": "p", "env": {"HF_TOKEN": "private"}})
+    args = type("A", (), {"name": "m0", "volume": "v", "pod": "p"})
+    pod.up(args)
+    pod.status(args)
+    assert "private" not in capsys.readouterr().out
 
 
 def test_volume_is_refused_in_a_data_center_without_stock(monkeypatch):

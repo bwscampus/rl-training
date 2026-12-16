@@ -12,7 +12,7 @@ def tracked():
 
 
 def test_no_motion_data_or_checkpoints_are_in_git():
-    """LAFAN1 (CC BY-NC-ND) and BONES-SEED (academic licence) stay on the volume and in R2."""
+    """LAFAN1 (CC BY-NC-ND) and BONES-SEED (academic licence) stay on the volume and in private storage."""
     assert [p for p in tracked() if p.suffix in DATA] == []
     assert [p for p in tracked() if p.exists() and p.stat().st_size > MAX_BYTES] == []
 

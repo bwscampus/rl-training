@@ -1,0 +1,143 @@
+"""Copy directories to and from the private SuperMimic HF Storage Bucket."""
+
+import argparse
+import json
+import logging
+import os
+import sys
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+
+from huggingface_hub import BucketFile, HfApi
+
+BUCKET = "bwscampus/supermimic"
+LAFAN = "library/lafan1"
+
+
+def key(value: str) -> str:
+    if "\\" in value or any(part in ("", ".", "..") for part in value.split("/")):
+        raise SystemExit("Expected a relative bucket path without empty, . or .. components")
+    return value
+
+
+def files(api, prefix):
+    for item in api.list_bucket_tree(BUCKET, prefix=prefix or None, recursive=True):
+        if isinstance(item, BucketFile) and (not prefix or item.path.startswith(prefix + "/")):
+            yield item
+
+
+def pull(api, prefix, dest, includes):
+    if not (prefix.startswith("runs/") or prefix == LAFAN or prefix.startswith(LAFAN + "/")):
+        raise SystemExit("Pull a run or a LAFAN1 directory, not the whole library")
+    selected = {}
+    missing = set(includes)
+    for item in files(api, prefix):
+        name = key(item.path.removeprefix(prefix + "/"))
+        matches = {pat for pat in includes if PurePosixPath("/" + name).match("/" + pat.lstrip("/"))}
+        if includes and not matches:
+            continue
+        missing -= matches
+        selected[name] = item
+    if not selected or missing:
+        raise SystemExit(f"No files or missing required matches under {prefix}: {sorted(missing)}")
+
+    dest.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest) as tmp:
+        downloads = []
+        for name, item in selected.items():
+            target = dest / name
+            if target.parent.resolve() != dest.resolve() / Path(name).parent or target.is_symlink():
+                raise SystemExit("Refusing to download through a symlink")
+            stage = Path(tmp) / name
+            stage.parent.mkdir(parents=True, exist_ok=True)
+            downloads.append((item, stage))
+        api.download_bucket_files(BUCKET, downloads, raise_on_missing_files=True)
+        if any(path.stat().st_size != item.size for item, path in downloads):
+            raise SystemExit(f"Incomplete download under {prefix}")
+        # Publish cache markers only after the entire transfer succeeded.
+        for name in sorted(selected, key=lambda n: n in ("args.txt", "motion_names.json")):
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / name).replace(target)
+
+
+def push(api, source, prefix):
+    run = prefix.startswith("runs/") and prefix.count("/") == 1 and source.name == prefix.split("/")[1]
+    if not (run or prefix == LAFAN) or source.is_symlink():
+        raise SystemExit("Push a named run to runs/<same-name> or the full library to library/lafan1")
+    if prefix == LAFAN:
+        names = json.loads((source / "packed/motion_names.json").read_text())
+        if (
+            not isinstance(names, list)
+            or len(names) != 40
+            or len(set(names)) != 40
+            or "run1_subject5" not in names
+        ):
+            raise SystemExit("Expected the full 40-clip LAFAN1 pack")
+    uploads = []
+    for directory, _, filenames in source.walk(on_error=raise_error):
+        for filename in filenames:
+            path = directory / filename
+            rel = path.relative_to(source)
+            if path.is_symlink() or not path.is_file() or any(p.startswith(".") for p in rel.parts):
+                continue
+            if prefix == LAFAN and (
+                len(rel.parts) != 2
+                or not (
+                    rel.match("csv/*.csv")
+                    or rel.match("npz/*.npz")
+                    or rel.match("packed/*.npy")
+                    or rel.as_posix() in ("packed/motion_names.json", "packed/joint_names.json")
+                )
+            ):
+                continue
+            if run and rel.as_posix() == "evaluation.csv":
+                continue
+            remote = f"{prefix}/{key(rel.as_posix())}"
+            if "smoke" in remote.lower() or "lafan1_run1_subject5" in remote.lower():
+                raise SystemExit("Smoke data and runs stay local")
+            uploads.append((path, remote))
+    if not uploads:
+        raise SystemExit("Nothing to upload")
+    api.batch_bucket_files(BUCKET, add=uploads)
+
+
+def raise_error(error):
+    raise error
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    ls = sub.add_parser("ls")
+    ls.add_argument("prefix", nargs="?", default=None, type=key)
+    get = sub.add_parser("pull")
+    get.add_argument("prefix", type=key)
+    get.add_argument("dest", type=Path)
+    get.add_argument("--include", action="append", default=[], help="required glob rooted at the prefix")
+    put = sub.add_parser("push")
+    put.add_argument("source", type=Path)
+    put.add_argument("prefix", type=key)
+    args = parser.parse_args()
+    token = os.environ.get("HF_TOKEN", "").strip()
+    if not token:
+        raise SystemExit("Set HF_TOKEN for the private SuperMimic bucket")
+    try:
+        api = HfApi(endpoint="https://huggingface.co", token=token)
+        info = api.bucket_info(BUCKET)
+        if info.id != BUCKET or info.private is not True:
+            raise SystemExit(f"Refusing transfer: expected private bucket {BUCKET}")
+        if args.command == "ls":
+            for item in files(api, args.prefix):
+                print(item.size, item.path)
+        elif args.command == "pull":
+            pull(api, args.prefix, args.dest, args.include)
+        else:
+            push(api, args.source, args.prefix)
+    except Exception as exc:
+        sys.exit(f"{args.command} failed for {BUCKET} ({type(exc).__name__}); check paths, access and disk")
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    main()

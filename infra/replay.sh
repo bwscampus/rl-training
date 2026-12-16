@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # Replay the M0 checkpoint locally in upstream's MuJoCo/Viser viewer: one command.
 #
-#   cp .env.example .env      # once; fill in R2_* only if the run must be pulled
+#   cp .env.example .env      # once; fill in HF_TOKEN only for missing downloads
 #   ./infra/replay.sh         # pins upstream, syncs its uv env, pulls what is missing, opens the viewer
 #   ./infra/replay.sh check   # prerequisites, config and files only; no network, no changes
 #
 # Settings come from the environment, then .env (repo root, or REPLAY_ENV_FILE), then defaults.
 # .env is parsed as KEY=VALUE lines, never sourced: nothing in it is executed or expanded
 # (a leading ~/ in a path is the one exception). Only the keys in .env.example are read.
-# R2 keys reach rclone alone, as RCLONE_CONFIG_R2_* variables (infra/r2env.sh): no rclone.conf,
-# no .netrc, and no secret is written or printed. The viewer process never sees them.
+# Only the bucket client gets HF_TOKEN. No login, token file or prompt.
+# The viewer process never sees the token.
 set -euo pipefail
+export -n HF_TOKEN
 
 RL=$(cd "$(dirname "$0")/.." && pwd)
 KEYS=" SUPERMIMIC_WS REPLAY_DATA REPLAY_RUN REPLAY_RUN_DIR REPLAY_MOTION REPLAY_DEVICE REPLAY_PORT \
-REPLAY_OPEN_BROWSER R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY UV_CACHE_DIR "
+REPLAY_OPEN_BROWSER HF_TOKEN UV_CACHE_DIR "
 
 say() { printf '[replay] %s\n' "$*"; }
 die() { printf '[replay] error: %s\n' "$*" >&2; exit 1; }
@@ -56,6 +57,8 @@ DATA=${REPLAY_DATA:-$HOME/supermimic-data}
 RUN_NAME=${REPLAY_RUN:-m0-full-20261214-1907}
 RUN_DIR=${REPLAY_RUN_DIR:-$DATA/$RUN_NAME}
 MOTION=${REPLAY_MOTION:-$DATA/lafan1-packed}
+PACK=(motion_names.json joint_names.json fps.npy motion_ends.npy joint_pos.npy joint_vel.npy
+      root_pos_w.npy root_quat_w.npy root_lin_vel_w.npy root_ang_vel_w.npy)
 DEVICE=${REPLAY_DEVICE:-cpu}
 PORT=${REPLAY_PORT:-8080}
 OPEN_BROWSER=${REPLAY_OPEN_BROWSER:-1}
@@ -75,12 +78,12 @@ have_run() {  # args.txt, and a world model beside the newest actor.pt (the one 
   [ -n "$newest" ] && [ -f "$(dirname "$newest")/world_model.pt" ]
 }
 have_motion() {
-  if [ -d "$MOTION" ]; then [ -f "$MOTION/motion_names.json" ]; else [ -f "$MOTION" ] && [[ $MOTION == *.npz ]]; fi
-}
-r2_missing() {
-  local k out=""
-  for k in R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do [ -n "${!k:-}" ] || out="$out $k"; done
-  echo "${out# }"
+  local file
+  if [ -n "${REPLAY_MOTION:-}" ]; then
+    [ -f "$MOTION/motion_names.json" ] || { [ -f "$MOTION" ] && [[ $MOTION == *.npz ]]; }
+    return
+  fi
+  for file in "${PACK[@]}"; do [ -s "$MOTION/$file" ] || return 1; done
 }
 
 check_platform() {
@@ -118,15 +121,15 @@ check_settings() {
 }
 
 check_pull() {  # fail early, before any download, when missing files cannot be pulled
-  local missing
   if have_run && have_motion; then return 0; fi
-  missing=$(r2_missing)
-  if [ -n "$missing" ]; then
+  [ -z "${REPLAY_RUN_DIR:-}" ] || have_run || die "no complete checkpoint at REPLAY_RUN_DIR=$RUN_DIR"
+  [ -z "${REPLAY_MOTION:-}" ] || have_motion || die "no local pack or clip at REPLAY_MOTION=$MOTION"
+  case "$RUN_NAME" in . | .. | */*) die "REPLAY_RUN must be one run name" ;; esac
+  if [ -z "${HF_TOKEN:-}" ]; then
     have_run || say "no checkpoint at $RUN_DIR (needs args.txt, and actor.pt with world_model.pt under logs/*/*/)"
-    have_motion || say "no motions at $MOTION (a packed directory with motion_names.json, or one .npz)"
-    die "set $missing in $ENV_FILE to pull them from R2, or point REPLAY_RUN_DIR / REPLAY_MOTION at local copies"
+    have_motion || say "no motions at $MOTION (needs the complete LAFAN1 pack)"
+    die "set HF_TOKEN in $ENV_FILE to pull from the private HF bucket, or point REPLAY_RUN_DIR / REPLAY_MOTION at local copies"
   fi
-  command -v rclone >/dev/null || die "rclone is needed to pull from R2 (brew install rclone)"
 }
 
 port_busy() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; }
@@ -151,24 +154,19 @@ checkout() {  # checkout NAME: SM_WS/NAME at the pinned commit, cloned once
   say "$name at ${sha:0:7}"
 }
 
-r2() {  # r2 sync.sh-args...: a subshell, so the R2 keys reach rclone and nothing else
-  (
-    export R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
-    bash "$RL/infra/sync.sh" "$@"
-  )
-}
-
 pull() {
+  local file filters=()
   if ! have_run; then
-    say "pulling supermimic/runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) to $RUN_DIR"
-    r2 pull "supermimic/runs/$RUN_NAME" "$RUN_DIR" \
+    say "pulling runs/$RUN_NAME (args.txt, actor.pt, world_model.pt) to $RUN_DIR"
+    HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" pull "runs/$RUN_NAME" "$RUN_DIR" \
       --include /args.txt --include '/logs/*/*/actor.pt' --include '/logs/*/*/world_model.pt'
-    have_run || die "R2 has no args.txt, or no actor.pt with world_model.pt, under supermimic/runs/$RUN_NAME"
+    have_run || die "no complete checkpoint under runs/$RUN_NAME"
   fi
   if ! have_motion; then
-    say "pulling supermimic/motions/lafan1/packed to $MOTION"
-    r2 pull supermimic/motions/lafan1/packed "$MOTION"
-    have_motion || die "R2 has no motion_names.json under supermimic/motions/lafan1/packed"
+    say "pulling library/lafan1/packed to $MOTION"
+    for file in "${PACK[@]}"; do filters+=(--include "/$file"); done
+    HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" pull library/lafan1/packed "$MOTION" "${filters[@]}"
+    have_motion || die "incomplete pack under library/lafan1/packed"
   fi
 }
 
@@ -203,10 +201,10 @@ check() {
       say "todo  $name: will be checked out at ${sha:0:7} in $SM_WS"
     fi
   done
-  if have_run; then say "ok    checkpoint $RUN_DIR"; else say "todo  checkpoint $RUN_DIR: from R2"; todo=1; fi
-  if have_motion; then say "ok    motions $MOTION"; else say "todo  motions $MOTION: from R2"; todo=1; fi
+  if have_run; then say "ok    checkpoint $RUN_DIR"; else say "todo  checkpoint $RUN_DIR"; todo=1; fi
+  if have_motion; then say "ok    motions $MOTION"; else say "todo  motions $MOTION"; todo=1; fi
   check_pull
-  if [ $todo = 1 ]; then say "ok    R2 settings and rclone present (R2 not contacted)"; fi
+  if [ $todo = 1 ]; then say "ok    HF_TOKEN present (bucket not contacted)"; fi
   if port_busy; then die "port $PORT is in use; stop what uses it or set REPLAY_PORT"; fi
   say "ready: ./infra/replay.sh opens the viewer at http://127.0.0.1:$PORT"
 }
@@ -225,8 +223,7 @@ run() {
   say "viewer: http://127.0.0.1:$PORT (pick a clip in the motion dropdown); Ctrl-C stops"
   trap stop_opener EXIT
   open_when_ready
-  env -u R2_ACCESS_KEY_ID -u R2_SECRET_ACCESS_KEY \
-    uv run --locked --project "$SM" python "$RL/infra/replay.py" "$RUN_DIR" \
+  uv run --locked --project "$SM" python "$RL/infra/replay.py" "$RUN_DIR" \
     --motion "$MOTION" --device "$DEVICE" --port "$PORT"
 }
 

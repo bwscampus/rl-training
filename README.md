@@ -8,8 +8,8 @@ The algorithm stays upstream. This repo pins HybridRobotics'
 [supermimic](https://github.com/HybridRobotics/supermimic) and
 [mjlab_research](https://github.com/HybridRobotics/mjlab_research) at fixed commits
 (`pins.json`, unpatched) and adds what is needed around them: a Runpod pod and its network
-volume, the bootstrap, motion preparation, the run wrapper, storage in Cloudflare
-R2, the return curve and ONNX export.
+volume, the bootstrap, motion preparation, the run wrapper, private Hugging Face
+bucket storage, the return curve and ONNX export.
 
 The old g1-training code (`g1t bench`, `g1t trace`) is parked in [archive/](archive/).
 
@@ -34,15 +34,15 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 |---|---|
 | `pins.json` | The upstream URLs and commits the pod runs |
 | `infra/pod.py` | Runpod REST API v2 from any machine: GPU stock per data center, the network volume, pod up/exec/run/tail/stop/terminate/cost |
-| `infra/bootstrap.sh` | On the pod: git, uv, rclone; this repo, then the pinned upstream repos; `uv sync --locked`. Idempotent on a populated volume, including checkouts cloned from an earlier URL |
-| `infra/r2env.sh`, `infra/sync.sh` | rclone's `r2:` remote from `R2_*` env vars (no rclone.conf anywhere); push/pull/ls, copy only |
+| `infra/bootstrap.sh` | On the pod: git, uv, this repo, private bucket access check, pinned upstream repos, `uv sync --locked`. Idempotent on a populated volume |
+| `infra/sync.sh`, `infra/bucket.py` | List, push and pull via the Hub bucket SDK in an isolated uv environment, separate from upstream |
 | `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
 | `infra/prep_bones.py` | Local BONES-SEED G1 pilot: named CSV columns, CPU resampling and body-height filters, packed clips and a hashed manifest |
 | `infra/m0.sh` | `test`, `prep`, `smoke`, `full`, `all` (then the pod terminates itself) |
 | `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
 | `infra/replay.py` | Play a saved actor against local motion clips in upstream's MuJoCo/Viser viewer, without W&B |
-| `infra/replay.sh`, `.env.example` | The one-command local replay: pinned upstream, its uv env, the R2 pull of what is missing, then `replay.py` |
+| `infra/replay.sh`, `.env.example` | The one-command local replay: pinned upstream, its uv env, missing downloads, then `replay.py` |
 | `infra/evaluate.py` | Score the saved M0 actor from fixed starts on every packed LAFAN1 clip in local CPU MuJoCo |
 | `tests/` | CPU-only tests, run in CI |
 | `archive/g1-training/` | Parked |
@@ -60,17 +60,57 @@ runs/<run>/                        train.log, logs/ (checkpoints), wandb/, expor
 jobs/                              logs of pod.py run
 ```
 
-R2 holds the durable copy: `supermimic/motions/` and `supermimic/runs/<run>/`, pushed every
-10 minutes during a run and once at the end. W&B is online when `WANDB_API_KEY` is set
-(use a private project), offline otherwise.
+## Private storage
 
-## Use
+The only remote is the private [bwscampus/supermimic HF Storage Bucket](https://huggingface.co/buckets/bwscampus/supermimic),
+not a model or dataset repository. Keys are case-sensitive and start at the bucket root:
+
+| Bucket key | Contents |
+|---|---|
+| `library/lafan1/{csv,npz,packed}/` | Full 40-clip set including `run1_subject5`; the packed directory contains `motion_names.json` and the arrays |
+| `library/bones-seed/g1.tar.gz` | Original G1 archive only; not pulled, extracted or changed by these scripts |
+| `runs/m0-full-20261214-1907/` | M0 baseline: `args.txt`, `logs/` checkpoints, `export/`, curves and logs. New full runs use `runs/<run>/` |
+| `evaluations/` | Reserved for evaluations (`.keep` only). The local evaluator does not publish here or to `runs/` |
+
+Use separate [fine-grained HF tokens](https://huggingface.co/docs/hub/security-tokens)
+scoped to **bucket `bwscampus/supermimic`**. The account must have organization access.
+Replay and list/pull need read only; the training pod needs read and write. The client
+requires `HF_TOKEN` and checks the bucket ID and private flag before transferring. No
+`hf auth login` or stored credentials are used. Keep tokens out of command lines and logs.
+
+For migration, keep the existing local cache and `REPLAY_*` settings. Replace legacy
+storage entries in the ignored `.env` with `HF_TOKEN` only if downloads are needed.
+For direct copies, supply `HF_TOKEN` via the environment, not `.env`:
 
 ```bash
-# Once: Runpod secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (the bucket-scoped R2 token's S3 pair);
-# the pod reads them as {{ RUNPOD_SECRET_<name> }}, so their values never sit in the pod config.
-export RUNPOD_API_KEY=... R2_ACCOUNT_ID=... R2_BUCKET=bws-supermimic
-export WANDB_API_KEY=...                          # optional
+./infra/sync.sh ls library/lafan1/packed
+./infra/sync.sh ls runs/m0-full-20261214-1907
+./infra/sync.sh pull library/lafan1/packed ~/supermimic-data/lafan1-packed
+```
+
+`pull PREFIX LOCAL_DIR` copies a LAFAN1 or run directory. Repeat `--include /pattern`
+to require specific files relative to that prefix (each `*` matches one path component).
+Downloads stage locally and check sizes before replacement. `push LOCAL_DIR PREFIX`
+publishes the full LAFAN1 set or a run under `runs/<same-directory-name>`. Copies can
+replace matching files but do not delete extras. A failed push may have copied some files:
+check the job log and retry from the retained volume. Keep the baseline intact.
+
+`m0.sh prep` publishes only the full set. `full` pushes every 10 minutes and once at
+the end. The separate one-clip smoke set and smoke run stay local, including offline
+W&B. Full runs use online W&B only with `WANDB_API_KEY` (use a private project).
+Outside Runpod, omitting `HF_TOKEN` keeps `m0.sh` local.
+
+## Train on Runpod
+
+Before creating a pod, set one [Runpod secret](https://docs.runpod.io/pods/templates/secrets)
+named **`HF_TOKEN`** to the bucket-scoped training token. `pod.py up` uses the reference
+`{{ RUNPOD_SECRET_HF_TOKEN }}`. Local `HF_TOKEN` is never forwarded. An existing pod with
+the old environment needs a new pod configuration with that reference; reuse the volume
+and rerun bootstrap. Check that bootstrap reports private bucket access and exits 0 before
+training. This verifies read access, not write permission.
+
+```bash
+# Locally inject RUNPOD_API_KEY and optionally WANDB_API_KEY via the environment.
 python infra/pod.py gpus                          # data centers with an H100 SXM in stock now
 python infra/pod.py volume --dc DC                # once; prints the volume id
 python infra/pod.py up --volume VOLUME_ID         # prints the pod id
@@ -98,12 +138,12 @@ Once, on a Mac:
 
 ```bash
 xcode-select --install          # git and the C++ compiler torch.compile uses on CPU (skip if installed)
-brew install uv rclone          # rclone only if the checkpoint isn't on this machine yet
+brew install uv
 cd rl-training
-cp .env.example .env            # git-ignored; fill in R2_ACCOUNT_ID and the read-only R2 key pair
+cp -n .env.example .env         # git-ignored; set read-only HF_TOKEN for missing files
 ```
 
-(Linux: install uv, rclone, `build-essential`, `libegl1` and `libgl1` instead.)
+(Linux: install uv, `build-essential`, `libegl1` and `libgl1` instead.)
 
 Then, every time:
 
@@ -119,7 +159,8 @@ LAFAN1 library to `~/supermimic-data/lafan1-packed/`. Those are the same paths t
 manual steps used before, so anything already pulled there is reused. Reruns skip
 everything already in place and start the viewer in seconds; the first start also
 compiles MuJoCo Warp kernels, which are cached for later runs. To use files you already
-have elsewhere, set `REPLAY_RUN_DIR` / `REPLAY_MOTION` in `.env` (R2 keys aren't needed then).
+have elsewhere, set `REPLAY_RUN_DIR` / `REPLAY_MOTION` in `.env`. These are local-only
+overrides, never download targets. No bucket token is needed with both assets in place.
 
 **Browser.** When the viewer answers, the script opens `http://127.0.0.1:8080` in your
 default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.
@@ -135,10 +176,9 @@ clip `.npz`), `REPLAY_DEVICE` (`cpu`; `cuda:0` on Linux with an NVIDIA GPU), `RE
 `REPLAY_OPEN_BROWSER`, `UV_CACHE_DIR`. See [.env.example](.env.example).
 
 **Secrets.** `.env` is read as plain `KEY=VALUE` lines, never sourced, so nothing in it runs
-or expands (except a leading `~/`), and unknown keys are ignored with a warning. The R2 keys
-are handed only to rclone, as environment variables (`infra/r2env.sh`). No rclone.conf or
-.netrc is written, no value is printed, and the viewer process doesn't see them. Use a
-read-only token scoped to the `bws-supermimic` bucket.
+or expands (except a leading `~/`), and unknown keys are ignored with a warning. Only
+the bucket download command receives `HF_TOKEN`; the viewer does not. `check` never
+contacts the bucket or installs the SDK.
 
 Use the PyTorch checkpoint for this: the ONNX export contains only one baked-in
 reference clip. Under the hood the script runs `infra/replay.py RUN --motion MOTION`
@@ -216,7 +256,7 @@ git** (`tests/test_repo.py` checks every tracked file).
 ## Develop
 
 ```bash
-pip install pytest ruff numpy scipy
+pip install pytest ruff numpy scipy -r infra/requirements.txt  # Python 3.12
 pytest && ruff check . && ruff format --check . && shellcheck infra/*.sh
 ```
 
