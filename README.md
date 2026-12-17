@@ -13,6 +13,11 @@ bucket storage, the return curve and ONNX export.
 
 The old g1-training code (`g1t bench`, `g1t trace`) is parked in [archive/](archive/).
 
+**New LAFAN1 runs:** use the [packed-only workflow](packed-lafan1.md). Ten existing
+bucket files, no motion prep, credential-free worker, and a reusable motion actor.
+Training, export, offline evaluation and publication are separate commands. The M0
+recipe below documents the historical run, not the new budget or storage procedure.
+
 ## Milestone 0
 
 Upstream `train.py SuperMimic-GenCoord-G1` on Unitree's G1 retarget of LAFAN1
@@ -39,6 +44,8 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
 | `infra/prep_bones.py` | Local BONES-SEED G1 pilot: named CSV columns, CPU resampling and body-height filters, packed clips and a hashed manifest |
 | `infra/m0.sh` | `test`, `prep`, `smoke`, `full`, `all` (then the pod terminates itself) |
+| `infra/train_packed.py` | Time-limited local worker for the verified 40-clip pack; rotating recovery archive, no remote side effects |
+| `infra/export_actor.py`, `infra/validate_actor.py` | Standalone motion actor export; separately, same-input parity and matched-start rollouts |
 | `infra/curve.py` | The paper's normalized return, hours and the world model's 8-step `Loss/state`, from train.log |
 | `infra/export_onnx.py` | A run's actor through upstream's exporter (one clip baked in), with an onnxruntime-vs-torch check |
 | `infra/replay.py` | Play a saved actor against local motion clips in upstream's MuJoCo/Viser viewer, without W&B |
@@ -70,11 +77,11 @@ not a model or dataset repository. Keys are case-sensitive and start at the buck
 | `library/lafan1/{csv,npz,packed}/` | Full 40-clip set including `run1_subject5`; the packed directory contains `motion_names.json` and the arrays |
 | `library/bones-seed/g1.tar.gz` | Original G1 archive only; not pulled, extracted or changed by these scripts |
 | `runs/m0-full-20261214-1907/` | M0 baseline: `args.txt`, `logs/` checkpoints, `export/`, curves and logs. New full runs use `runs/<run>/` |
-| `evaluations/` | Reserved for evaluations (`.keep` only). The local evaluator does not publish here or to `runs/` |
+| `evaluations/<run>/` | Separate opt-in `evaluation-push` of offline metrics; neither training nor scoring publishes |
 
 Use separate [fine-grained HF tokens](https://huggingface.co/docs/hub/security-tokens)
 scoped to **bucket `bwscampus/supermimic`**. The account must have organization access.
-Replay and list/pull need read only; the training pod needs read and write. The client
+Replay and list/pull need read only; the publisher needs read and write. The client
 requires `HF_TOKEN` and checks the bucket ID and private flag before transferring. No
 `hf auth login` or stored credentials are used. Keep tokens out of command lines and logs.
 
@@ -100,7 +107,7 @@ the end. The separate one-clip smoke set and smoke run stay local, including off
 W&B. Full runs use online W&B only with `WANDB_API_KEY` (use a private project).
 Outside Runpod, omitting `HF_TOKEN` keeps `m0.sh` local.
 
-## Train on Runpod
+## Historical M0 recipe on Runpod
 
 Before creating a pod, set one [Runpod secret](https://docs.runpod.io/pods/templates/secrets)
 named **`HF_TOKEN`** to the bucket-scoped training token. `pod.py up` uses the reference

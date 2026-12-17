@@ -112,23 +112,34 @@ def fixed_start(env):
     return episodes
 
 
-def evaluate(env, actor):
+def evaluate(env, actor, *, compare=None):
+    from supermimic.tasks.task_spec import build_actor_obs_td
+
+    actor.set_slot_mix({"motion": 1.0})
+
+    def policy(history, goal, episodes):
+        actions = actor(build_actor_obs_td({"motion": goal}, history))
+        if compare is not None:
+            compare(history, goal, episodes, actions)
+        return actions
+
+    return rollout(env, actor.history_length, policy)
+
+
+def rollout(env, history_length, policy):
     import torch
     from supermimic.representations import extract_actor_goal
-    from supermimic.tasks.task_spec import build_actor_obs_td
 
     episodes = fixed_start(env)
     base = env.unwrapped
     cmd = base.command_manager.get_term("motion")
     terminations = base.termination_manager
     threshold = terminations.get_term_cfg("anchor_pos").params["threshold"]
-    actor.set_slot_mix({"motion": 1.0})
     obs = env.get_observations()
-    history = obs["actor"].unsqueeze(1).repeat(1, actor.history_length, 1)
+    history = obs["actor"].unsqueeze(1).repeat(1, history_length, 1)
     while not all(ep.stop for ep in episodes):
         frames = cmd.time_steps.tolist()
-        goals = {"motion": extract_actor_goal(obs["goal"])}
-        actions = actor(build_actor_obs_td(goals, history))
+        actions = policy(history, extract_actor_goal(obs["goal"]), episodes)
         obs, rewards, dones, _ = env.step(actions)
         history = torch.cat((history[:, 1:], obs["actor"].unsqueeze(1)), dim=1)
         for i, ep in enumerate(episodes):
@@ -145,6 +156,15 @@ def evaluate(env, actor):
             if ep.stop:
                 print(f"{ep.clip}: {ep.stop} after {ep.steps}/{ep.budget} steps", flush=True)
     return episodes
+
+
+def write_csv(output, episodes, digest):
+    rows = [ep.row(digest) for ep in episodes]
+    with output.open("x", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} simulated clips to {output}")
 
 
 def main():
@@ -177,15 +197,11 @@ def main():
     try:
         actor, _ = load_models(cfg.runner, env, checkpoint, device)
         with torch.no_grad():
-            rows = [ep.row(digest) for ep in evaluate(env, actor)]
+            episodes = evaluate(env, actor)
     finally:
         env.close()
 
-    with output.open("x", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    print(f"Wrote {len(rows)} simulated clips to {output}")
+    write_csv(output, episodes, digest)
 
 
 if __name__ == "__main__":

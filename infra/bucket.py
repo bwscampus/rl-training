@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -62,6 +63,8 @@ def pull(api, prefix, dest, includes):
 
 
 def push(api, source, prefix):
+    if prefix.startswith("runs/lafan1-"):
+        raise SystemExit("Use packed-push for a staged run")
     run = prefix.startswith("runs/") and prefix.count("/") == 1 and source.name == prefix.split("/")[1]
     if not (run or prefix == LAFAN) or source.is_symlink():
         raise SystemExit("Push a named run to runs/<same-name> or the full library to library/lafan1")
@@ -102,6 +105,78 @@ def push(api, source, prefix):
     api.batch_bucket_files(BUCKET, add=uploads)
 
 
+def packed_pull(api, dest):
+    from packed import manifest, new_output, verify
+
+    new_output(dest)
+    pull(api, f"{LAFAN}/packed", dest, list(manifest()))
+    verify(dest)
+
+
+def packed_push(api, run, evaluation):
+    from packed import MANIFEST, RUN_ID, sha256
+
+    if not RUN_ID.fullmatch(run.name) or "smoke" in run.name or run.is_symlink():
+        raise SystemExit("Expected a new lafan1-<unique-id> run")
+    source = evaluation if evaluation is not None else run
+    prefix = f"{'evaluations' if evaluation is not None else 'runs'}/{run.name}"
+    if source.is_symlink():
+        raise SystemExit("Expected a local directory")
+
+    def regular(root, rel):
+        path = root / rel
+        if path.resolve() != root.resolve() / rel or not path.is_file() or not path.stat().st_size:
+            raise SystemExit(f"Missing, empty or linked file: {rel}")
+        return path
+
+    (actor,) = run.glob("logs/SuperMimic-GenCoord-G1/*/actor.pt")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d", actor.parent.name):
+        raise SystemExit("Expected one upstream checkpoint directory")
+    actor_rel = actor.relative_to(run).as_posix()
+    digest = sha256(regular(run, actor_rel))
+    if evaluation is None:
+        names = [
+            actor_rel,
+            actor_rel.removesuffix("actor.pt") + "world_model.pt",
+            "args.txt",
+            "supermimic.sha",
+            "mjlab_research.sha",
+            "rl-training.sha",
+            "started",
+            "finished",
+            "exit_code",
+            "curve.csv",
+            MANIFEST.name,
+        ]
+        if regular(run, MANIFEST.name).read_bytes() != MANIFEST.read_bytes():
+            raise SystemExit("Wrong training pack")
+        if regular(run, "exit_code").read_text().strip() not in ("0", "124"):
+            raise SystemExit("Expected successful training or a time limit")
+        if (run / "export").exists():
+            contract = json.loads(regular(run, "export/contract.json").read_text())
+            if contract["actor_sha256"] != digest or contract["onnx_sha256"] != sha256(
+                regular(run, "export/actor.onnx")
+            ):
+                raise SystemExit("Export does not match the run")
+            names.extend(["export/actor.onnx", "export/contract.json"])
+    else:
+        names = ["torch.csv", "onnx.csv", "parity.json", "summary.json"]
+        report = json.loads(regular(evaluation, "parity.json").read_text())
+        if report["actor_sha256"] != digest or report["onnx_sha256"] != sha256(
+            regular(run, "export/actor.onnx")
+        ):
+            raise SystemExit("Evaluation does not match the run")
+    uploads = [(regular(source, name), f"{prefix}/{name}") for name in names]
+    parent = prefix.split("/")[0]
+    if any(
+        item.path.rstrip("/") == prefix
+        for item in api.list_bucket_tree(BUCKET, prefix=parent, recursive=False)
+    ):
+        raise SystemExit(f"Refusing to replace {prefix}")
+    api.batch_bucket_files(BUCKET, add=uploads)
+    print(f"Uploaded {len(uploads)} files to {BUCKET}/{prefix}")
+
+
 def raise_error(error):
     raise error
 
@@ -118,6 +193,11 @@ def main():
     put = sub.add_parser("push")
     put.add_argument("source", type=Path)
     put.add_argument("prefix", type=key)
+    sub.add_parser("packed-pull").add_argument("dest", type=Path)
+    sub.add_parser("packed-push").add_argument("run", type=Path)
+    evaluation = sub.add_parser("evaluation-push")
+    evaluation.add_argument("run", type=Path)
+    evaluation.add_argument("evaluation", type=Path)
     args = parser.parse_args()
     token = os.environ.get("HF_TOKEN", "").strip()
     if not token:
@@ -132,6 +212,10 @@ def main():
                 print(item.size, item.path)
         elif args.command == "pull":
             pull(api, args.prefix, args.dest, args.include)
+        elif args.command == "packed-pull":
+            packed_pull(api, args.dest)
+        elif args.command in ("packed-push", "evaluation-push"):
+            packed_push(api, args.run, getattr(args, "evaluation", None))
         else:
             push(api, args.source, args.prefix)
     except Exception as exc:
@@ -139,5 +223,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     logging.disable(logging.CRITICAL)
     main()
