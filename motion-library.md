@@ -1,6 +1,6 @@
 # Build a private 50 Hz G1 reference library
 
-This is an offline pilot, not the training bootstrap. It never provisions a pod,
+These are offline builds, not the training bootstrap. Neither provisions a pod,
 fetches input, uploads, opens the viewer, trains, evaluates or controls hardware.
 Use only approved, trusted inputs in private directories outside Git. Keep the
 inputs immutable during a run. Do not put video, archive members, names, logs or
@@ -73,7 +73,7 @@ Private intermediate NPZs are discarded. Never mix the job directory with its
   and consecutive 120 Hz frames. Hashes selected CSVs, **not** the unread archive
   tail. The filter covers name examples and body-height checks only, not all
   of Appendix E. Malformed input or no survivors fails the job; see the log.
-  No full-archive mode: the pinned packer materializes clips in memory.
+  The full pass below is a separate command: the pinned packer materializes clips in memory.
 * **`phone`** — one private clip or an already authorized converter output as
   described below. Use an opaque source version, not a person's name. Never
   relabel a phone clip as LAFAN1. Leave `MOTION_LIMIT` empty for non-archives.
@@ -125,6 +125,111 @@ local run. Don't start replay during preprocessing. Before scaling, visually che
 left/right mapping, foot sliding through stance, sole height and discontinuities
 against the source. Loader tests alone do not validate motion quality.
 
+## Full BONES-SEED G1
+
+Use a separately approved private Linux CPU worker with a clean checkout of this
+code, the same pinned CPU mjlab environment as above and **no credentials**.
+Do not unpack or convert the full archive on a workstation. Stage immutable
+`g1.tar.gz` from the private bucket and `metadata/seed_metadata_v004.csv` from
+[bones-studio/seed at 2f59b20](https://huggingface.co/datasets/bones-studio/seed/tree/2f59b2077b9da34dd4e43618e705c7cb962c9a66)
+outside Git and the new private job. These commands do not download data.
+
+```bash
+umask 077
+export MUJOCO_GL=disable CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1
+PY=/workspace/mjlab_research/.venv/bin/python
+RAW=/workspace/input/g1.tar.gz
+META=/workspace/input/seed_metadata_v004.csv
+JOB=/workspace/bones-full
+"$PY" infra/prep_bones_full.py "$RAW" "$META" "$JOB"
+"$PY" infra/bones_library.py "$JOB/library" "$META"
+```
+
+The worker checks the 23,499,973,647-byte archive SHA-256 before and after
+processing and authenticates the 146,411,608-byte CSV via the pinned Git LFS
+pointer blob reconstructed from its SHA-256 and size. The catalog must have
+142,220 distinct paths (71,088 mirrors) and 124,554,605 source frames. The
+worker reads gzip in tar order, never extracts a member path, rejects links,
+special files and traversal, and stages a single CSV at a time. Resource guards:
+300,000 members, 160 GiB expanded, 16 MiB per file. Unsafe entries abort.
+Duplicate, extra, missing or mismatched-length members go to private
+`discrepancies.jsonl` and block release. Do not relax a guard on failure.
+
+Use `--resume` on the identical command after interruption, **only** with
+the original trusted job and intact local SQLite checkpoint. The worker checks
+the input, code, runtime versions and checkpoint identity, rescans gzip and
+checks committed IDs and input hashes. It skips their conversion and redoes
+the unfinished batch (128 clips) and final assembly. It never overwrites
+`library/`. Keep the whole job, including any SQLite journal, for recovery.
+Use a private local filesystem with reliable locking, not a network share.
+Check disk, quotas, timeout and termination independently: budget for the
+compressed source, a ~15 GB checkpoint plus database overhead and a ~15 GB
+release, environment, logs and headroom. These are estimates. Only the catalog,
+index and a bounded number of clips are in memory. Progress includes new frames,
+elapsed seconds, free bytes and peak RSS (`ru_maxrss`, KiB on Linux).
+
+**Release layout (schema 2):**
+
+* `packed/` alone goes to mjlab for training and the separate coverage test.
+  `excluded/`, when present, is a second disjoint conventional pack of valid
+  filtered clips. Never pass a recursive glob or the release root to the loader.
+  No NPZ collection, family grouping, mirror removal, holdout or LAFAN1 mixing.
+* `inventory.jsonl` covers every catalog row in archive order. It links the
+  source SHA-256, catalog row (1-based, excluding header), category, mirror flag
+  and `date__stem` ID to either an invalid reason or a pack, `[start,end)`
+  offsets and payload SHA-256 (C-order float32 in `motion_library.WIDTHS` order).
+  `reason=null` alone is eligible. Invalid CSVs, nonfinite results and invalid
+  rotations have no output. Review every reason and unexpected count before
+  publishing; malformed input is not an Appendix E exclusion.
+* `manifest.json` binds versions, converter hashes, rates, filter profile,
+  counts, inventory and both packs; `manifest.sha256` is the last marker.
+  The simulator-free verifier requires the same converter files and catalog,
+  checks those hashes and reconciles every row, name, exclusive end, 29-joint
+  order, finite trajectory and unit rotation, one clip at a time. The implicit
+  grid is `t=i/50`, `floor((N-1)*50/120)+1` samples. As in the pilot, use
+  named 120 Hz channels, cm and extrinsic xyz degrees → metres, XYZW and
+  radians, then pinned `MotionLoader` → WXYZ and velocities on CPU.
+
+`appendix-e-partial-v1` applies the [pilot name examples and body-height
+rules](README.md#milestone-1-local-bones-seed-pilot), **after** converting
+valid inputs. First reason wins: name, penetration, elevated support.
+The paper does not specify every keyword or how to gate upright, standing
+height and stationary posture. Do not use both feet >2 cm for 0.5 s by
+itself: that could remove jumps. Review this partial profile explicitly or
+defer release pending a reviewed new profile. Never tune to 129,514.
+
+Before a full run, measure a separately authorized sample across dates, categories
+and durations; interrupt/restart, measure frame rate, scan time, RSS, peak disk,
+transfer and verification, and set a separate spend/time ceiling. Before
+acceptance inspect samples and round-trip on a sized worker with the pinned
+reader: unlike the streaming verifier it eagerly allocates the entire selected
+pack **twice** on CPU. The existing training launcher still requires LAFAN1.
+
+### Bounded cost benchmark
+
+Append `--benchmark` to **both** full-build commands for a **different,
+non-publishable** job. It requires the full pinned inputs and scans all archive
+IDs but converts exactly 2,048 inputs before filtering, with no replacements.
+Stratify by path date, source-frame quartile (ties at cuts go up) and mirror
+flag. Allocate proportionally by largest remainder; break ties and rank paths
+within strata by SHA-256 seeded with `bones-seed-cost-v1`. Output order is
+archive order. The manifest records the cuts and `[date, band, mirror, population,
+selected]` rows, including empty quotas. Measure representation rather than
+assuming every rare activity appears. Only selected CSVs are parsed for length.
+
+The benchmark reports converted exclusions but **omits their arrays**. Only
+`packed/`, `manifest.json`, `manifest.sha256` and `inventory.jsonl` return;
+the build rejects a result over 1,000,000,000 bytes. Each row records monotonic
+conversion and serialization ns plus CPU ns for their combined work. This
+single-process implementation has no queue. Time the complete command, I/O
+and external transfer separately; the scan total includes worker service and
+checkpoint commits. The worker rechecks allocation against the full catalog.
+After transport, `python infra/bones_library.py PATH --benchmark` can check
+the sealed sample offline without the catalog, including stratum counts and
+the catalog digest against its pinned pointer. This cannot independently
+reconstruct source selection; pass the catalog as the second positional
+argument for that. Neither publication path accepts a benchmark.
+
 ## Separate host publication, only after approval
 
 Use a clean host environment with `numpy`, `scipy`, `infra/requirements.txt`
@@ -141,7 +246,11 @@ python infra/publish_library.py verify "$JOB/library" --version "$VERSION"
 ```
 
 Only private `bwscampus/supermimic/library/<source>/v-<nonce>-<manifest-sha256>/`.
-The publisher snapshots exactly 12 files, revalidates them, refuses existing or
+For full BONES-SEED, recover **only** `library/` to a private host, supply
+the authenticated v004 catalog separately and append `--catalog "$META"` to
+**all three commands**. Allow an additional snapshot of the release in a
+private `TMPDIR` plus Xet scratch. Confirm available private storage first.
+The publisher snapshots exactly 12 files (full: 13 or 23), revalidates them, refuses existing or
 partial versions, adds data first, checks remote sizes and Xet hashes, writes
 `manifest.sha256` last, then verifies the full tree. **One writer per version**:
 the Hub SDK has no atomic create-if-absent for a prefix. Use a fresh random plan

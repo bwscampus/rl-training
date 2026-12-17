@@ -25,23 +25,35 @@ def destination(root, source, version=None):
     return f"library/{source}/{version}"
 
 
-def transfer(api, root, version, *, publish=False):
+def inspect_library(root, catalog):
+    if catalog is None:
+        return verify(root)["source"], OBJECTS
+    import bones_library
+
+    info = bones_library.verify(root, catalog)
+    return info["source"], ["manifest.json", *bones_library.objects(info["counts"]), MARKER]
+
+
+def transfer(api, root, version, *, publish=False, catalog=None):
     from bucket import BUCKET, BucketFile
     from hf_xet import hash_files
 
-    source = verify(root)["source"]
+    source, objects = inspect_library(root, catalog)
     prefix = destination(root, source, version)
     with (root / MARKER).open("rb") as lock, TemporaryDirectory() as tmp:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         stage = Path(tmp)
-        (stage / "packed").mkdir()
-        for name in OBJECTS:
+        folders = {Path(name).parent.name for name in objects if "/" in name}
+        for folder in folders:
+            (stage / folder).mkdir()
+        for name in objects:
             shutil.copyfile(root / name, stage / name, follow_symlinks=False)
         require(
-            verify(stage)["source"] == source and destination(stage, source, version) == prefix,
+            inspect_library(stage, catalog) == (source, objects)
+            and destination(stage, source, version) == prefix,
             "library changed during staging",
         )
-        batch = [(stage / name, f"{prefix}/{name}") for name in OBJECTS]
+        batch = [(stage / name, f"{prefix}/{name}") for name in objects]
         hashes = hash_files([str(path) for path, _ in batch])
         expected = {key: (path.stat().st_size, h.hash) for (path, key), h in zip(batch, hashes, strict=True)}
         info = api.bucket_info(BUCKET)
@@ -53,7 +65,10 @@ def transfer(api, root, version, *, publish=False):
                 if isinstance(item, BucketFile):
                     actual[item.path] = item.size, item.xet_hash
                 else:
-                    require(item.path.rstrip("/") == prefix + "/packed", "unexpected remote folder")
+                    require(
+                        item.path.rstrip("/") in {f"{prefix}/{p}" for p in folders},
+                        "unexpected remote folder",
+                    )
             require(actual == wanted, "incomplete or conflicting upload")
 
         if publish:
@@ -78,10 +93,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "publish", "verify"))
     parser.add_argument("library", type=Path)
+    parser.add_argument(
+        "--catalog", type=Path, help="pinned v004 CSV, required for a full BONES-SEED release"
+    )
     parser.add_argument("--version", help="last component of the approved plan")
     args = parser.parse_args()
     if args.action == "plan":
-        print(destination(args.library, verify(args.library)["source"]))
+        print(destination(args.library, inspect_library(args.library, args.catalog)[0]))
         return
     if not args.version or not os.environ.get("HF_TOKEN"):
         parser.error("set HF_TOKEN in the host environment and pass --version")
@@ -91,7 +109,10 @@ def main():
         from bucket import HfApi
 
         api = HfApi(endpoint="https://huggingface.co", token=os.environ["HF_TOKEN"])
-        print("verified", transfer(api, args.library, args.version, publish=args.action == "publish"))
+        print(
+            "verified",
+            transfer(api, args.library, args.version, publish=args.action == "publish", catalog=args.catalog),
+        )
     except Exception:
         raise SystemExit(
             "Transfer unconfirmed. Do not retry writes; check the private version read-only."
