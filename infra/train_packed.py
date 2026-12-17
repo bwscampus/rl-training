@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -53,6 +54,28 @@ def snapshot(run, previous):
     return current
 
 
+def supervise(proc, run, seconds):
+    deadline = time.monotonic() + seconds
+    saved = None
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                return proc.wait(timeout=min(3, remaining)), saved
+            except subprocess.TimeoutExpired:
+                if time.monotonic() < deadline:
+                    saved = snapshot(run, saved)
+        os.killpg(proc.pid, signal.SIGINT)
+        try:
+            proc.wait(timeout=20)
+            return 124, saved
+        except subprocess.TimeoutExpired:
+            return 137, saved
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
 def train(ws, run_id, seconds):
     pack = ws / "motions/lafan1/packed"
     verify(pack)
@@ -89,38 +112,28 @@ def train(ws, run_id, seconds):
         "--env.seed",
         "0",
     ]
-    command = [
-        "timeout",
-        "--signal=INT",
-        "--kill-after=20",
-        str(seconds),
-        str(sm / ".venv/bin/python"),
-        str(sm / "src/supermimic/scripts/train.py"),
-        *args,
-    ]
+    command = [str(sm / ".venv/bin/python"), str(sm / "src/supermimic/scripts/train.py"), *args]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "WANDB_", "RUNPOD_"))}
     env.update(WANDB_MODE="disabled", WANDB_BASE_URL="http://127.0.0.1:1", PYTHONUNBUFFERED="1")
     (run / "args.txt").write_text("\n".join(args) + "\n")
     (run / "command.txt").write_text(
+        f"limit={seconds}s (SIGINT; SIGKILL after 20s)\n"
         "WANDB_MODE=disabled WANDB_BASE_URL=http://127.0.0.1:1 " + shlex.join(command) + "\n"
     )
     (run / "started").write_text(time.strftime("%FT%TZ\n", time.gmtime()))
-    saved = None
     with (run / "train.log").open("w") as log:
-        with subprocess.Popen(command, cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT) as proc:
-            while proc.poll() is None:
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    saved = snapshot(run, saved)
+        with subprocess.Popen(
+            command, cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        ) as proc:
+            status, saved = supervise(proc, run, seconds)
     (run / "finished").write_text(time.strftime("%FT%TZ\n", time.gmtime()))
-    (run / "exit_code").write_text(f"{proc.returncode}\n")
+    (run / "exit_code").write_text(f"{status}\n")
     saved = snapshot(run, saved)
     with (run / "curve.txt").open("w") as out:
         subprocess.run([sys.executable, ROOT / "infra/curve.py", run], check=True, stdout=out)
-    if proc.returncode not in (0, 124) or saved is None:
-        raise SystemExit(f"train exit {proc.returncode}, complete checkpoint: {saved is not None}")
-    print(f"{run}: train exit {proc.returncode} (124 = time limit); retrieve checkpoint.tar and logs")
+    if status not in (0, 124) or saved is None:
+        raise SystemExit(f"train exit {status}, complete checkpoint: {saved is not None}")
+    print(f"{run}: train exit {status} (124 = time limit); retrieve checkpoint.tar and logs")
 
 
 def main():
