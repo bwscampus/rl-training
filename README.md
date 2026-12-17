@@ -68,7 +68,7 @@ not a model or dataset repository. Keys are case-sensitive and start at the buck
 | Bucket key | Contents |
 |---|---|
 | `library/lafan1/{csv,npz,packed}/` | Full 40-clip set including `run1_subject5`; the packed directory contains `motion_names.json` and the arrays |
-| `library/bones-seed/g1.tar.gz` | Original G1 archive only; not pulled, extracted or changed by these scripts |
+| `library/bones-seed/g1.tar.gz` | Original G1 archive only; no bucket transfer or changes by the pilot converter |
 | `runs/m0-full-20261214-1907/` | M0 baseline: `args.txt`, `logs/` checkpoints, `export/`, curves and logs. New full runs use `runs/<run>/` |
 | `evaluations/` | Reserved for evaluations (`.keep` only). The local evaluator does not publish here or to `runs/` |
 
@@ -241,25 +241,41 @@ safe entry or exit, or physical joint readings.
 
 ## Milestone 1: local BONES-SEED pilot
 
-Once authorized to use BONES-SEED, stage up to 50 G1 CSVs in a private directory with
-the original `<date>/<clip>.csv` layout. Run from this repo using the pinned SuperMimic
-environment (CPU is enough):
+Only for authorized academic use. Run from this repo with the pinned SuperMimic Python
+or, for a Linux x86-64 CPU-only install, use the **mjlab_research** checkout from
+`pins.json` directly (its own lock has the CPU extra):
 
 ```bash
-uv run --project /path/to/supermimic python infra/prep_bones.py /private/g1/csv /private/bones-pilot
-cd /private/bones-pilot && sha256sum -c manifest.sha256
+MJ=/path/to/mjlab_research
+(cd "$MJ" && uv sync --locked --python 3.13 --extra cpu --no-dev)
+export CUDA_VISIBLE_DEVICES="" MUJOCO_GL=disable
+"$MJ/.venv/bin/python" infra/prep_bones.py /private/g1.tar.gz /private/bones-pilot --limit 50
+(cd /private/bones-pilot && sha256sum -c manifest.sha256)
 ```
+
+`--limit N` (1–50) takes the first N regular `g1/csv/<date>/*.csv` entries in archive
+order, **before** filtering. It stops there without checking the rest of the archive.
+Use a trusted source; verify the archive separately if you have the whole file. `-`
+instead of the filename reads gzip data from stdin; expect the reader to close early.
+Only the sample is staged temporarily beside the output. The pilot fails if it cannot
+collect N files within 4,096 members and 256 MiB of uncompressed tar data, or a selected
+CSV exceeds 16 MiB. These are resource limits, not motion criteria. To use a private
+directory of up to 50 `<date>/*.csv` files instead, pass `/private/g1/csv` without `--limit`.
 
 The [documented CSV format](https://nvlabs.github.io/ProtoMotions/getting_started/seed_g1_csv_preparation.html)
 uses 120 Hz frames, centimeters, and degrees. The converter maps named joints into mjlab's G1
 model order, converts extrinsic XYZ Euler angles to quaternions, and uses mjlab to resample
 to 50 Hz and pack the accepted clips. The output directory must be new and outside Git. It
-contains `npz/`, `packed/`, and the manifest with source file hashes, rejection reasons,
-and stage counts. Nothing is downloaded or uploaded.
+contains `npz/`, `packed/`, and the manifest with accepted source hashes, rejection reasons,
+stage and per-reason counts. No output is published if no clips pass or conversion fails.
+The converter does not download or upload data.
 
-This pilot runs the published Appendix E name examples and the two body-height rules
-(elevated support and ground penetration). It is **not** the paper's full filter: the exact
-keyword list and the standing/stationary gates for floating feet are unpublished.
+This pilot matches [SuperMimic Appendix E](https://hybrid-robotics.berkeley.edu/publications/CoRL2026_SuperMimic.pdf)
+name examples as words and checks the lowest non-world body-link origin at 50 Hz:
+above 0.20 m for 30 consecutive samples, below −0.12 m once, or below −0.08 m for
+more than 80% of samples. It is **not** the paper's full filter. Neither the paper nor
+the pins specify the full keyword list or numerical upright, standing-height and
+stationarity gates for floating feet. The pilot does not reject clips on foot clearance.
 Full-library packing also needs memory validation: upstream's packer loads all clips at once.
 Do not treat pilot output as the M1 acceptance dataset.
 

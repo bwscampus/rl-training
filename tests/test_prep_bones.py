@@ -1,10 +1,14 @@
 import csv
 import hashlib
+import io
 import json
+import tarfile
+from pathlib import Path
 
 import numpy as np
+import prep_bones
 import pytest
-from prep_bones import height_rejection, name_excluded, prepare, read_csv
+from prep_bones import height_rejection, name_excluded, prepare, read_csv, stage_sample
 
 
 def write_clip(path, joints, *, z_cm=76, frames=121, first=0, stride=1):
@@ -82,6 +86,88 @@ def test_pilot_refuses_full_dataset(tmp_path):
     assert not out.exists()
 
 
+def write_archive(path, entries):
+    with tarfile.open(path, "w:gz") as archive:
+        for name, content in entries:
+            member = tarfile.TarInfo(name)
+            if content in (tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE):
+                member.type = content
+                archive.addfile(member)
+            else:
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+
+
+def test_sample_stops_at_limit_in_archive_order(tmp_path, monkeypatch):
+    archive = tmp_path / "g1.tar.gz"
+    write_archive(
+        archive,
+        [
+            ("g1/csv/", tarfile.DIRTYPE),
+            ("other/01/x.csv", b"ignore"),
+            ("./g1/csv/02/last.csv", b"first"),
+            ("g1/csv/01/next.csv", b"second"),
+            ("g1/csv/00/first.csv", b"not selected"),
+            ("../unsafe", b"not visited"),
+        ],
+    )
+    sample = tmp_path / "sample"
+    sample.mkdir()
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(archive.read_bytes())))
+    stage_sample(Path("-"), sample, 2)
+    assert {p.relative_to(sample).as_posix(): p.read_bytes() for p in sample.rglob("*.csv")} == {
+        "02/last.csv": b"first",
+        "01/next.csv": b"second",
+    }
+
+
+@pytest.mark.parametrize("limit", [None, 0, 51])
+def test_archive_requires_explicit_bounded_limit(tmp_path, limit):
+    archive = tmp_path / "g1.tar.gz"
+    archive.touch()
+    with pytest.raises(ValueError, match="limit"):
+        prepare(archive, tmp_path / "out", limit=limit)
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "error"),
+    [
+        ("g1/csv/../escape.csv", b"unsafe", "unsafe archive path"),
+        ("/g1/csv/day/a.csv", b"unsafe", "unsafe archive path"),
+        ("g1/csv/day/a.csv", tarfile.SYMTYPE, "regular"),
+        ("g1/csv/day/a.csv", tarfile.LNKTYPE, "regular"),
+        ("g1/csv/day/a.csv", tarfile.FIFOTYPE, "regular"),
+        ("g1/csv/day/a.csv", b"too big", "CSV exceeds"),
+        ("unrelated.txt", b"ignored", "found 1"),
+    ],
+)
+def test_unsafe_or_incomplete_archive_leaves_no_sample(tmp_path, monkeypatch, name, content, error):
+    monkeypatch.setattr(prep_bones, "MAX_CSV_BYTES", 6)
+    archive = tmp_path / "g1.tar.gz"
+    write_archive(archive, [("g1/csv/day/first.csv", b"first"), (name, content)])
+    with pytest.raises(ValueError, match=error):
+        prepare(archive, tmp_path / "out", limit=2)
+    assert list(tmp_path.iterdir()) == [archive]
+
+
+def test_duplicate_archive_paths_do_not_overwrite(tmp_path):
+    archive = tmp_path / "g1.tar.gz"
+    write_archive(archive, [("g1/csv/day/a.csv", b"first"), ("./g1/csv/day/a.csv", b"again")])
+    with pytest.raises(FileExistsError):
+        prepare(archive, tmp_path / "out", limit=2)
+    assert list(tmp_path.iterdir()) == [archive]
+
+
+@pytest.mark.parametrize(("setting", "bound"), [("MAX_SCAN_BYTES", 1024), ("MAX_MEMBERS", 1)])
+def test_archive_scan_is_bounded_even_before_first_match(tmp_path, monkeypatch, setting, bound):
+    monkeypatch.setattr(prep_bones, setting, bound)
+    archive = tmp_path / "g1.tar.gz"
+    write_archive(archive, [("unrelated", b"ignored"), ("g1/csv/day/a.csv", b"first")])
+    with pytest.raises(ValueError, match="archive scan exceeds"):
+        prepare(archive, tmp_path / "out", limit=1)
+    assert list(tmp_path.iterdir()) == [archive]
+
+
 def test_local_pilot_packs_only_accepted_clips(tmp_path, monkeypatch):
     monkeypatch.setenv("MUJOCO_GL", "disable")
     pytest.importorskip("mjlab")
@@ -109,6 +195,7 @@ def test_local_pilot_packs_only_accepted_clips(tmp_path, monkeypatch):
     manifest = prepare(source, out)
     assert manifest["counts"] == {"input": 4, "after_name_filter": 3, "after_height_filter": 2}
     assert manifest["rejected"] == {"03/chair.csv": "name", "03/synthetic.csv": "ground_penetration"}
+    assert manifest["rejection_counts"] == {"name": 1, "ground_penetration": 1}
     assert json.loads((out / "packed" / "motion_names.json").read_text()) == [
         "01__synthetic",
         "02__synthetic",
@@ -120,3 +207,9 @@ def test_local_pilot_packs_only_accepted_clips(tmp_path, monkeypatch):
     assert (out / "manifest.sha256").read_text() == f"{digest}  manifest.json\n"
     prepare(source, tmp_path / "again")
     assert payload == (tmp_path / "again" / "manifest.json").read_bytes()
+    archive = tmp_path / "g1.tar.gz"
+    entries = [(f"g1/csv/{p.relative_to(source)}", p.read_bytes()) for p in source.glob("*/*.csv")]
+    write_archive(archive, [*entries, ("g1/csv/04/unused.csv", b"malformed")])
+    prepare(archive, tmp_path / "archive", limit=4)
+    assert payload == (tmp_path / "archive" / "manifest.json").read_bytes()
+    assert np.load(tmp_path / "archive" / "packed" / "fps.npy").tolist() == [50]

@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
+import sys
+import tarfile
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,6 +23,9 @@ from scipy.spatial.transform import Rotation
 INPUT_FPS = 120
 OUTPUT_FPS = 50
 PILOT_MAX_CLIPS = 50
+MAX_CSV_BYTES = 16 * 1024**2
+MAX_SCAN_BYTES = 256 * 1024**2
+MAX_MEMBERS = 4096
 ROOT_POSITION = tuple(f"root_translate{axis}" for axis in "XYZ")
 ROOT_ROTATION = tuple(f"root_rotate{axis}" for axis in "XYZ")
 NAME_EXAMPLES = re.compile(r"\b(?:stairs?|ladder|box|chair|sit|climb|jump off 50\s*cm|look over fence)\b")
@@ -80,10 +88,71 @@ def height_rejection(z: np.ndarray) -> str | None:
     return None
 
 
-def prepare(source: Path, output: Path) -> dict:
-    source, output = source.resolve(), output.resolve()
+class PilotStream:
+    def __init__(self, stream: gzip.GzipFile):
+        self.stream = stream
+
+    def read(self, size: int) -> bytes:
+        remaining = MAX_SCAN_BYTES - self.stream.tell()
+        if remaining <= 0:
+            raise ValueError("pilot archive scan exceeds byte limit")
+        return self.stream.read(min(size, remaining))
+
+
+def stage_sample(source: Path, destination: Path, limit: int) -> None:
+    if not 1 <= limit <= PILOT_MAX_CLIPS:
+        raise ValueError(f"archive limit must be between 1 and {PILOT_MAX_CLIPS}")
+    count = 0
+    with (
+        gzip.open(sys.stdin.buffer if source == Path("-") else source, "rb") as stream,
+        tarfile.open(fileobj=PilotStream(stream), mode="r|") as archive,
+    ):
+        for index, member in enumerate(archive, start=1):
+            if index > MAX_MEMBERS:
+                raise ValueError("pilot archive scan exceeds member limit")
+            path = Path(member.name)
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or "\\" in member.name
+                or not member.name.isprintable()
+            ):
+                raise ValueError("unsafe archive path")
+            if member.isdir():
+                continue
+            if not member.isfile() or member.issparse() or member.size < 0:
+                raise ValueError("expected regular archive files only")
+            if len(path.parts) != 4 or path.parts[:2] != ("g1", "csv") or path.suffix != ".csv":
+                continue
+            if member.size > MAX_CSV_BYTES:
+                raise ValueError("pilot CSV exceeds byte limit")
+            target = destination / path.parent.name / path.name
+            target.parent.mkdir(exist_ok=True)
+            with archive.extractfile(member) as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            count += 1
+            if count == limit:
+                return
+    raise ValueError(f"expected {limit} g1/csv/<date>/*.csv archive members, found {count}")
+
+
+def prepare(source: Path, output: Path, *, limit: int | None = None) -> dict:
+    output = output.resolve()
     if output.exists() or any((p / ".git").exists() for p in output.parents):
         raise ValueError("output must be a new directory outside any git checkout")
+    if limit is None:
+        if source.is_file() or source == Path("-"):
+            raise ValueError("archive input requires --limit")
+        return _prepare_directory(source.resolve(), output)
+    if source.is_dir():
+        raise ValueError("--limit is only for a G1 .tar.gz archive")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as sample:
+        stage_sample(source, Path(sample), limit)
+        return _prepare_directory(Path(sample), output)
+
+
+def _prepare_directory(source: Path, output: Path) -> dict:
     files = sorted(source.glob("*/*.csv"))
     if not files:
         raise ValueError("expected G1 CSVs under SOURCE/<date>/*.csv")
@@ -117,6 +186,8 @@ def prepare(source: Path, output: Path) -> dict:
             np.savetxt(normalized, read_csv(path, joints), delimiter=",")
             motion = MotionLoader(str(normalized), joints, INPUT_FPS, OUTPUT_FPS, "cpu")
             arrays = {key: getattr(motion, field).numpy() for key, field in MOTION_ARRAYS.items()}
+            if not all(np.isfinite(array).all() for array in arrays.values()):
+                raise ValueError(f"{rel}: non-finite resampled motion")
             qpos = np.column_stack((arrays["root_pos_w"], arrays["root_quat_w"], arrays["joint_pos"]))
             z = np.empty(len(qpos))
             for i, q in enumerate(qpos):
@@ -139,8 +210,9 @@ def prepare(source: Path, output: Path) -> dict:
                     "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 }
             )
+        reasons = Counter(rejected.values())
         if not accepted:
-            raise ValueError("no clips passed the pilot filters")
+            raise ValueError(f"no clips passed the pilot filters: {dict(reasons)}")
         accepted.sort(key=lambda clip: clip["clip"])
         pack_motions([str(npz_dir / f"{clip['clip']}.npz") for clip in accepted], str(root / "packed"))
         manifest = {
@@ -152,9 +224,10 @@ def prepare(source: Path, output: Path) -> dict:
             "fps": OUTPUT_FPS,
             "counts": {
                 "input": len(files),
-                "after_name_filter": len(files) - sum(r == "name" for r in rejected.values()),
+                "after_name_filter": len(files) - reasons["name"],
                 "after_height_filter": len(accepted),
             },
+            "rejection_counts": dict(reasons),
             "accepted": accepted,
             "rejected": rejected,
         }
@@ -167,11 +240,13 @@ def prepare(source: Path, output: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="local g1/csv directory of a small pilot subset")
+    parser.add_argument("source", type=Path, help="pilot g1/csv directory, local g1.tar.gz, or - for stdin")
     parser.add_argument("output", type=Path, help="new private directory outside any git checkout")
+    parser.add_argument("--limit", type=int, help="required for archives: first N input CSVs (1–50)")
     args = parser.parse_args()
     os.environ.setdefault("MUJOCO_GL", "disable")
-    print(json.dumps(prepare(args.source, args.output)["counts"]))
+    manifest = prepare(args.source, args.output, limit=args.limit)
+    print(json.dumps({**manifest["counts"], "rejection_counts": manifest["rejection_counts"]}))
 
 
 if __name__ == "__main__":
