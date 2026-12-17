@@ -324,6 +324,50 @@ stationarity gates for floating feet. The pilot does not reject clips on foot cl
 Full-library packing also needs memory validation: upstream's packer loads all clips at once.
 Do not treat pilot output as the M1 acceptance dataset.
 
+### Review saved BONES-SEED references (no policy)
+
+For authorized academic use on a Mac with the pinned checkouts and environment
+already installed. Unlike `replay.sh`, this shows just the saved G1 world poses,
+not a tracker or a ghost. No checkpoint, training, browser or robot is involved.
+
+```bash
+bin="$HOME/supermimic_ws/supermimic/.venv/bin"
+"$bin/python" infra/preview_bones.py fetch
+env -u HF_TOKEN "$bin/mjpython" infra/preview_bones.py play
+```
+
+`fetch` needs a read-only `HF_TOKEN` only on a cache miss (environment, otherwise
+the repo's `.env` or `REPLAY_ENV_FILE`). `play` is offline. For a smaller selection,
+append the same **zero-based packed indices** to both commands, e.g. `fetch 1844 143`
+and `play 1844 143`. Pick up to 16 distinct clips in playback order. These are
+indices in the pinned eligible v004 pack, **not** inventory line numbers, excluded
+indices, or an exhaustive list of flagged clips.
+
+| Default index | Clip-local frames, inclusive at 50 Hz | Cue, not a verdict |
+|---:|---:|---|
+| 1844 | 264–288 | Possible hover |
+| 1857 | 239–263 | Possible hover |
+| 127487 | 665 | Deep foot intersection |
+| 11053 | 0–830 | Inverted, unresolved |
+| 143 | 75–99 | Jump-like |
+| 17 | 17–342 | Possible floor work |
+| 113930 | 108 | Deep non-foot intersection |
+
+The native MuJoCo window starts paused at the cue (frame zero for other clips).
+**N/P** switch clips, **Space** plays/pauses the looping clip, **Left/Right**
+step one frame, **Down/Up** step 25, **R** returns to the cue, **Home** goes to
+frame zero. The terminal prints the clip ID. Inspect against the plane at z=0;
+mesh appearance alone is not a collision or support measurement.
+
+Cache: `~/supermimic-data/bones-review/<version>/` (override the data root with
+`REPLAY_DATA` in the environment, outside Git). The first fetch checks the pinned
+manifest SHA-256 and downloads its inventory once (128 MiB limit, cached compressed).
+Motion arrays require exact HTTP 206 byte ranges: six 128-byte headers per cold batch
+plus 284 bytes per missing frame, at most 16 MiB of clip data per selection. This
+includes velocities to verify each complete clip's SHA-256 before caching or playing;
+only XYZ, WXYZ and joint angles drive the viewer. No whole-array fallback. If a
+checksum fails, remove the affected cache file and fetch again. No release changes.
+
 ## Licences
 
 LAFAN1 and its retargets are CC BY-NC-ND 4.0; BONES-SEED is used under its academic
