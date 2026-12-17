@@ -368,6 +368,35 @@ includes velocities to verify each complete clip's SHA-256 before caching or pla
 only XYZ, WXYZ and joint angles drive the viewer. No whole-array fallback. If a
 checksum fails, remove the affected cache file and fetch again. No release changes.
 
+#### Review excluded clips
+
+Open `excluded-review.csv` in the versioned cache above. To create it **once**
+from the verified cached inventory, run `"$bin/python" infra/preview_bones.py list-excluded`.
+This is offline, writes a private file (0600) and refuses to overwrite it. Keep
+the file and terminal output local: they include private motion names. Descriptions
+are readable filenames, not new annotations.
+
+Filter `reason` to review the 6,358 name matches, 316 ground penetrations or 233
+elevated-support exclusions. Rows follow `excluded/` inventory order, including
+mirrors. Use `excluded_index` (0–6906), **not the spreadsheet row number**:
+
+```bash
+bin="$HOME/supermimic_ws/supermimic/.venv/bin"
+"$bin/python" infra/preview_bones.py fetch --excluded 0 1
+env -u HF_TOKEN "$bin/mjpython" infra/preview_bones.py play --excluded 0 1
+```
+
+Use `--excluded` on **both** commands. It requires explicit indices, uses a
+separate `excluded-<index>.bin` cache and starts at frame zero even when a packed
+cue has the same number. Controls and batch limits are unchanged. Record `include`,
+`keep excluded` or `unsure` in `decision`, plus optional `notes`. Blank means
+pending. No decision is applied automatically.
+
+Separately, **packed 127487** remains viewable (`play 127487`), but its feet
+penetrate the floor and manual review ruled it out of the next training selection.
+It is not one of the 6,907 pending rows. See the [release-specific override](infra/bones-review-overrides.json)
+and [selection requirements](motion-library.md#full-bones-seed-g1).
+
 ## Licences
 
 LAFAN1 and its retargets are CC BY-NC-ND 4.0; BONES-SEED is used under its academic

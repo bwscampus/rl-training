@@ -1,11 +1,13 @@
-"""Fetch a few verified BONES-SEED references, or view the cache offline in MuJoCo."""
+"""List excluded BONES-SEED references, fetch a small selection, or play offline in MuJoCo."""
 
 import argparse
+import csv
 import gzip
 import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import time
 from http.client import HTTPException, HTTPSConnection
@@ -15,8 +17,9 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 import numpy as np
-from bones_library import INVENTORY, check_arrays
+from bones_library import INVENTORY, PACKS, account, check_arrays, summaries
 from motion_library import FPS, HERE, JOINTS, WIDTHS, require
+from prep_bones import NAME_EXAMPLES
 
 SEAL = "7b986a7dcd71e42b9d9b7e8cbaa44f2e8378c3e59a1617cd1c30e4d2f7987e83"
 VERSION = f"v-d81ad7a45d524467ba8ef51ec81bd780-{SEAL}"
@@ -120,7 +123,7 @@ def read_payload(row, frames, checked):
     parts = []
     for key, width in WIDTHS.items():
         stride = width * 4
-        name = f"packed/{key}.npy"
+        name = f"{row['pack']}/{key}.npy"
         total = 128 + stride * frames
         if name not in checked:
             header = io.BytesIO(download(name, 128, 0, total))
@@ -136,8 +139,8 @@ def read_payload(row, frames, checked):
     return b"".join(parts)
 
 
-def references(cache, indices, online):
-    require(0 < len(indices) <= 16 and len(set(indices)) == len(indices), "select 1-16 distinct indices")
+def inventory_rows(cache, pack, online, indices=None):
+    require(pack in PACKS, "unknown pack")
     require(
         not any((p / ".git").exists() for p in (cache.resolve(), *cache.resolve().parents)),
         "cache outside Git only",
@@ -151,10 +154,10 @@ def references(cache, indices, online):
         (lambda: download("manifest.json", 64 << 10)) if online else None,
     )
     info = json.loads(manifest)
-    stats = info["counts"]["packed"]
-    require(
-        info["fps"] == FPS and all(0 <= i < stats["clips"] for i in indices), "invalid packed index or FPS"
-    )
+    stats = info["counts"][pack]
+    require(info["fps"] == FPS, "unexpected FPS")
+    if indices is not None:
+        require(all(0 <= i < stats["clips"] for i in indices), f"invalid {pack} index")
     inventory = cached(
         cache / "inventory.jsonl.gz",
         info["sha256"][INVENTORY],
@@ -163,14 +166,83 @@ def references(cache, indices, online):
         compress=True,
     )
     rows = {}
-    index = 0
+    counts = summaries()
     for line in io.BytesIO(inventory):
         row = json.loads(line)
-        if row.get("pack") == "packed":
-            if index in indices:
+        offset = account(counts, row)
+        if offset:
+            require(all(row[k] == v for k, v in offset.items()), "inventory offset mismatch")
+            index = counts[pack]["clips"] - 1
+            if row["pack"] == pack and (indices is None or index in indices):
                 rows[index] = row
-            index += 1
-    require(index == stats["clips"], "inventory count mismatch")
+    require(counts == info["counts"], "inventory count mismatch")
+    return rows, stats
+
+
+def csv_text(value):
+    value = " ".join(value.split())
+    return "'" + value if value.startswith(("=", "+", "-", "@")) else value
+
+
+def list_excluded(cache):
+    rows, stats = inventory_rows(cache, "excluded", False)
+    path = cache / "excluded-review.csv"
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=cache) as tmp:
+        writer = csv.writer(tmp)
+        writer.writerow(
+            [
+                "excluded_index",
+                "review_id",
+                "reason",
+                "matched_terms",
+                "mirror",
+                "frames",
+                "seconds",
+                "decision",
+                "notes",
+                "description",
+                "category",
+                "clip",
+                "release",
+            ]
+        )
+        for i, row in rows.items():
+            stem = Path(row["source"]).stem
+            terms = NAME_EXAMPLES.findall(re.sub(r"[\W_]+", " ", stem.lower()))
+            require(bool(terms) == (row["reason"] == "name"), "name filter mismatch")
+            frames = row["end"] - row["start"]
+            writer.writerow(
+                [
+                    i,
+                    f"E-{SEAL[:12]}-{i:04d}",
+                    row["reason"],
+                    "; ".join(dict.fromkeys(terms)),
+                    row["mirror"],
+                    frames,
+                    f"{frames / FPS:.2f}",
+                    "",
+                    "",
+                    csv_text(stem.replace("_", " ")),
+                    csv_text(row["category"]),
+                    csv_text(row["clip"]),
+                    VERSION,
+                ]
+            )
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            raise ValueError(f"keeping existing review: {path}") from None
+    print(f"{len(rows)} excluded clips, {stats['frames']} frames: {path}")
+
+
+def cue(pack, index):
+    return EXAMPLES[index] if pack == "packed" and index in EXAMPLES else (0, 0, "start")
+
+
+def references(cache, indices, online, pack="packed"):
+    require(0 < len(indices) <= 16 and len(set(indices)) == len(indices), "select 1-16 distinct indices")
+    rows, stats = inventory_rows(cache, pack, online, indices)
     sizes = {i: (r["end"] - r["start"]) * FRAME_BYTES for i, r in rows.items()}
     require(sum(sizes.values()) <= MAX_PAYLOAD, "select fewer frames (16 MiB maximum)")
     clips = []
@@ -178,7 +250,7 @@ def references(cache, indices, online):
     for i in indices:
         row = rows[i]
         data = cached(
-            cache / f"{i}.bin",
+            cache / (f"{i}.bin" if pack == "packed" else f"excluded-{i}.bin"),
             row["payload_sha256"],
             sizes[i],
             (lambda r=row: read_payload(r, stats["frames"], checked)) if online else None,
@@ -190,9 +262,9 @@ def references(cache, indices, online):
             arrays[key] = np.frombuffer(stream.read(n * width * 4), "<f4").reshape(n, width)
         require(not check_arrays(arrays, n), "invalid pose")
         qpos = np.column_stack([arrays[k] for k in ("root_pos_w", "root_quat_w", "joint_pos")])
-        start, end, label = EXAMPLES.get(i, (0, 0, "start"))
+        start, end, label = cue(pack, i)
         require(0 <= start <= end < n, "cue outside clip")
-        print(f"packed {i}: {n} frames, {len(data)} bytes, {label} {start}-{end}", flush=True)
+        print(f"{pack} {i}: {n} frames, {len(data)} bytes, {label} {start}-{end}", flush=True)
         clips.append((i, row["clip"], qpos))
     return clips
 
@@ -208,7 +280,7 @@ def model(mj):
     return m
 
 
-def play(clips):
+def play(clips, pack="packed"):
     import glfw
     import mujoco as mj
     import mujoco.viewer
@@ -233,9 +305,9 @@ def play(clips):
                 if key in (glfw.KEY_N, glfw.KEY_P, glfw.KEY_R):
                     pos = (pos + (key == glfw.KEY_N) - (key == glfw.KEY_P)) % len(clips)
                     index, name, poses = clips[pos]
-                    start, end, label = EXAMPLES.get(index, (0, 0, "start"))
+                    start, end, label = cue(pack, index)
                     frame, running = start, False
-                    print(f"packed {index}: {name}", flush=True)
+                    print(f"{pack} {index}: {name}", flush=True)
                 elif key == glfw.KEY_SPACE:
                     running = not running
                     anchor = now - frame / FPS
@@ -250,7 +322,7 @@ def play(clips):
                 mj.mj_forward(m, d)
                 v.cam.lookat[:2] = d.qpos[:2]
             text = (
-                f"Reference {index} | {label} {start}-{end}\n"
+                f"Reference {pack} {index} | {label} {start}-{end}\n"
                 f"{'Playing' if running else 'Paused'} | {frame}/{len(poses) - 1} | {d.time:.2f} s\n"
                 "P/N clip   Space play   Arrows +/-1 or 25   R cue   Home start"
             )
@@ -260,18 +332,29 @@ def play(clips):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("fetch", "play"))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=("fetch", "play", "list-excluded"))
+    parser.add_argument("--excluded", action="store_true", help="fetch/play from the excluded tree")
     parser.add_argument(
-        "indices", nargs="*", type=int, help="zero-based packed indices; default: audit examples"
+        "indices",
+        nargs="*",
+        type=int,
+        help="zero-based indices in the selected tree; packed defaults to examples",
     )
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     cache = Path(os.environ.get("REPLAY_DATA", Path.home() / "supermimic-data")) / "bones-review" / VERSION
-    if args.action == "play":
+    if args.action != "fetch":
         os.environ.pop("HF_TOKEN", None)
-    clips = references(cache, args.indices or list(EXAMPLES), args.action == "fetch")
+    if args.action == "list-excluded":
+        if args.indices or args.excluded:
+            parser.error("list-excluded takes no indices or flags")
+        return list_excluded(cache)
+    if args.excluded and not args.indices:
+        parser.error("--excluded requires explicit indices")
+    pack = "excluded" if args.excluded else "packed"
+    clips = references(cache, args.indices or list(EXAMPLES), args.action == "fetch", pack)
     if args.action == "play":
-        play(clips)
+        play(clips, pack)
 
 
 if __name__ == "__main__":

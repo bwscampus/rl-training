@@ -170,7 +170,7 @@ elapsed seconds, free bytes and peak RSS (`ru_maxrss`, KiB on Linux).
 
 **Release layout (schema 2):**
 
-* `packed/` alone goes to mjlab for training and the separate coverage test.
+* `packed/` is the baseline candidate set for training and the separate coverage test.
   `excluded/`, when present, is a second disjoint conventional pack of valid
   filtered clips. Never pass a recursive glob or the release root to the loader.
   No NPZ collection, family grouping, mirror removal, holdout or LAFAN1 mixing.
@@ -178,7 +178,7 @@ elapsed seconds, free bytes and peak RSS (`ru_maxrss`, KiB on Linux).
   source SHA-256, catalog row (1-based, excluding header), category, mirror flag
   and `date__stem` ID to either an invalid reason or a pack, `[start,end)`
   offsets and payload SHA-256 (C-order float32 in `motion_library.WIDTHS` order).
-  `reason=null` alone is eligible. Invalid CSVs, nonfinite results and invalid
+  `reason=null` identifies the original packed set. Invalid CSVs, nonfinite results and invalid
   rotations have no output. Review every reason and unexpected count before
   publishing; malformed input is not an Appendix E exclusion.
 * `manifest.json` binds versions, converter hashes, rates, filter profile,
@@ -189,6 +189,16 @@ elapsed seconds, free bytes and peak RSS (`ru_maxrss`, KiB on Linux).
   grid is `t=i/50`, `floor((N-1)*50/120)+1` samples. As in the pilot, use
   named 120 Hz channels, cm and extrinsic xyz degrees → metres, XYZW and
   radians, then pinned `MotionLoader` → WXYZ and velocities on CPU.
+
+**Next selection:** do not train directly on the unmodified v004 pack. Apply
+[the manual override ledger](infra/bones-review-overrides.json) when building
+the next selection. Packed index 127487 is ineligible; this is not a rule for
+mirrors or other clips. Match the exact release, zero-based index **within the
+specified pack**, and `inventory_row_sha256` (SHA-256 of the UTF-8 bytes of
+`json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"))`).
+Stop on any mismatch. Neither the viewer nor the original loader applies this
+ledger or edits the saved release. The excluded review CSV is pending input,
+not an approved inclusion list.
 
 `appendix-e-partial-v1` applies the [pilot name examples and body-height
 rules](README.md#milestone-1-local-bones-seed-pilot), **after** converting
