@@ -62,12 +62,41 @@ def pull(api, prefix, dest, includes):
             (Path(tmp) / name).replace(target)
 
 
-def push(api, source, prefix):
+def require_unused(api, prefix):
+    from run_name import LEGACY
+
+    parent, name = prefix.split("/")
+    if name in LEGACY.values() or any(
+        item.path.rstrip("/") == prefix
+        for item in api.list_bucket_tree(BUCKET, prefix=parent, recursive=False)
+    ):
+        raise SystemExit(f"Refusing to replace {prefix} or a legacy alias")
+
+
+def require_new_run(api, name):
+    require_unused(api, f"runs/{name}")
+    require_unused(api, f"evaluations/{name}")
+
+
+def push(api, source, prefix, *, final=False):
+    from run_name import LEGACY, run_name
+
     if prefix.startswith("runs/lafan1-"):
         raise SystemExit("Use packed-push for a staged run")
     run = prefix.startswith("runs/") and prefix.count("/") == 1 and source.name == prefix.split("/")[1]
     if not (run or prefix == LAFAN) or source.is_symlink():
         raise SystemExit("Push a named run to runs/<same-name> or the full library to library/lafan1")
+    if final:
+        if not run or not re.fullmatch(r"m0-full-[0-9]{8}-[0-9]{6}-[0-9]+", source.name):
+            raise SystemExit("Expected a new m0-full run")
+        trained = (source / "exit_code").read_text().strip() in ("0", "124")
+        if not trained or (source / "export_exit_code").read_text().strip() != "0":
+            raise SystemExit("Expected successful M0 training and export")
+        name = run_name(source)
+        require_new_run(api, name)
+        prefix = f"runs/{name}"
+    elif run and source.name in LEGACY:
+        require_unused(api, prefix)
     if prefix == LAFAN:
         names = json.loads((source / "packed/motion_names.json").read_text())
         if (
@@ -103,6 +132,8 @@ def push(api, source, prefix):
     if not uploads:
         raise SystemExit("Nothing to upload")
     api.batch_bucket_files(BUCKET, add=uploads)
+    if final:
+        print(f"Uploaded {len(uploads)} files to {BUCKET}/{prefix}")
 
 
 def packed_pull(api, dest):
@@ -115,11 +146,15 @@ def packed_pull(api, dest):
 
 def packed_push(api, run, evaluation):
     from packed import MANIFEST, RUN_ID, sha256
+    from run_name import LEGACY, run_name
 
-    if not RUN_ID.fullmatch(run.name) or "smoke" in run.name or run.is_symlink():
+    if run.is_symlink() or run.name in LEGACY or "smoke" in run.name:
+        raise SystemExit("Expected a new lafan1-<unique-id> run")
+    name = run_name(run)
+    if not RUN_ID.fullmatch(run.name) and run.name != name:
         raise SystemExit("Expected a new lafan1-<unique-id> run")
     source = evaluation if evaluation is not None else run
-    prefix = f"{'evaluations' if evaluation is not None else 'runs'}/{run.name}"
+    prefix = f"{'evaluations' if evaluation is not None else 'runs'}/{name}"
     if source.is_symlink():
         raise SystemExit("Expected a local directory")
 
@@ -134,6 +169,7 @@ def packed_push(api, run, evaluation):
         raise SystemExit("Expected one upstream checkpoint directory")
     actor_rel = actor.relative_to(run).as_posix()
     digest = sha256(regular(run, actor_rel))
+    identity = {"name": name, "id": run.name, "actor_sha256": digest}
     if evaluation is None:
         names = [
             actor_rel,
@@ -144,6 +180,7 @@ def packed_push(api, run, evaluation):
             "rl-training.sha",
             "started",
             "finished",
+            "gpu.txt",
             "exit_code",
             "curve.csv",
             MANIFEST.name,
@@ -159,6 +196,7 @@ def packed_push(api, run, evaluation):
             ):
                 raise SystemExit("Export does not match the run")
             names.extend(["export/actor.onnx", "export/contract.json"])
+            identity["onnx_sha256"] = contract["onnx_sha256"]
     else:
         names = ["torch.csv", "onnx.csv", "parity.json", "summary.json"]
         report = json.loads(regular(evaluation, "parity.json").read_text())
@@ -166,15 +204,27 @@ def packed_push(api, run, evaluation):
             regular(run, "export/actor.onnx")
         ):
             raise SystemExit("Evaluation does not match the run")
-    uploads = [(regular(source, name), f"{prefix}/{name}") for name in names]
-    parent = prefix.split("/")[0]
-    if any(
-        item.path.rstrip("/") == prefix
-        for item in api.list_bucket_tree(BUCKET, prefix=parent, recursive=False)
-    ):
-        raise SystemExit(f"Refusing to replace {prefix}")
-    api.batch_bucket_files(BUCKET, add=uploads)
-    print(f"Uploaded {len(uploads)} files to {BUCKET}/{prefix}")
+    uploads = [(regular(source, rel), f"{prefix}/{rel}") for rel in names]
+    if evaluation is None:
+        require_new_run(api, name)
+        api.batch_bucket_files(BUCKET, add=uploads)
+        api.batch_bucket_files(BUCKET, add=[(json.dumps(identity).encode(), f"{prefix}/run.json")])
+        print(f"Uploaded {len(uploads) + 1} files to {BUCKET}/{prefix}")
+    else:
+        require_unused(api, prefix)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run.json"
+            api.download_bucket_files(BUCKET, [(f"runs/{name}/run.json", path)], raise_on_missing_files=True)
+            published = json.loads(path.read_text())
+        if (
+            published["name"] != name
+            or published["actor_sha256"] != digest
+            or published.get("onnx_sha256", report["onnx_sha256"]) != report["onnx_sha256"]
+            or run.name not in (published["id"], name)
+        ):
+            raise SystemExit("Evaluation does not match the published run")
+        api.batch_bucket_files(BUCKET, add=uploads)
+        print(f"Uploaded {len(uploads)} files to {BUCKET}/{prefix}")
 
 
 def raise_error(error):
@@ -195,6 +245,7 @@ def main():
     put.add_argument("prefix", type=key)
     sub.add_parser("packed-pull").add_argument("dest", type=Path)
     sub.add_parser("packed-push").add_argument("run", type=Path)
+    sub.add_parser("m0-push").add_argument("run", type=Path)
     evaluation = sub.add_parser("evaluation-push")
     evaluation.add_argument("run", type=Path)
     evaluation.add_argument("evaluation", type=Path)
@@ -216,6 +267,8 @@ def main():
             packed_pull(api, args.dest)
         elif args.command in ("packed-push", "evaluation-push"):
             packed_push(api, args.run, getattr(args, "evaluation", None))
+        elif args.command == "m0-push":
+            push(api, args.run, f"runs/{args.run.name}", final=True)
         else:
             push(api, args.source, args.prefix)
     except Exception as exc:
