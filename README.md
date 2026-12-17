@@ -21,6 +21,7 @@ recipe below documents the historical run, not the new budget or storage procedu
 **New motion libraries:** [offline preprocessing](motion-library.md) takes staged
 G1 CSVs, bounded BONES-SEED archive samples or an experimental phone input. It
 stops at a verified 50 Hz pack. Publication is separate and never updates M0.
+For the complete BONES-SEED G1 archive use the [separate restartable build](motion-library.md#full-bones-seed-g1).
 
 ## Run names
 

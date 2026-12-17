@@ -107,12 +107,12 @@ def counts(clips):
     }
 
 
-def check_tree(root, names):
+def check_tree(root, names, directories=frozenset({"packed"})):
     require(
         not root.is_symlink() and root.is_dir() and {p.name for p in root.iterdir()} == names,
         "unexpected library contents",
     )
-    for name in names - {"packed"}:
+    for name in names - directories:
         item = root / name
         require(
             not item.is_symlink() and item.is_file() and item.stat().st_nlink == 1,
