@@ -9,8 +9,8 @@
 #
 # Every run lives in /workspace/runs/<name>/, outside every repo: train.py's logs/
 # (checkpoints) and wandb/, train.log, the commits, the command and nvidia-smi, the
-# return curve and export/ (actor.onnx). Full runs go to runs/<name>/ in the
-# private HF bucket every SYNC_EVERY_S and once more at the end.
+# return curve and export/ (actor.onnx). Full runs sync under their recovery ID
+# every SYNC_EVERY_S and publish under a measured name at successful completion.
 # W&B is online for full runs when WANDB_API_KEY is set, offline otherwise.
 set -uo pipefail
 export -n HF_TOKEN
@@ -46,11 +46,15 @@ upy() { uv run --project "$SM" python "$@"; }
 train() {  # train NAME SECONDS train.py-args...
   local name=$1 secs=$2; shift 2
   local dir=$WS/runs/$name
-  mkdir -p "$dir"
+  mkdir -p "$WS/runs" || return 1
+  mkdir "$dir" || return 1
   git -C "$SM" rev-parse HEAD > "$dir/supermimic.sha"
   git -C "$MJ" rev-parse HEAD > "$dir/mjlab_research.sha"
   git -C "$RL" rev-parse HEAD > "$dir/rl-training.sha"
   nvidia-smi > "$dir/nvidia-smi.txt" 2>&1 || true
+  if [[ $name == m0-full-* ]]; then
+    nvidia-smi --query-gpu=name --format=csv,noheader > "$dir/gpu.txt" || return 1
+  fi
   echo "train.py $TASK $* (WANDB_MODE=$WANDB_MODE)" > "$dir/command.txt"
   printf '%s\n' "$TASK" "$@" > "$dir/args.txt"
   local syncer=""
@@ -88,14 +92,18 @@ train() {  # train NAME SECONDS train.py-args...
   if [ -n "$syncer" ]; then
     kill "$syncer" 2>/dev/null
     wait "$syncer"
-    publish "$dir" "runs/$name" || { echo "[m0] $name final HF push failed"; ok=1; }
+    if [ "$ok" -eq 0 ]; then
+      HF_TOKEN=$HF_TOKEN "$RL/infra/sync.sh" m0-push "$dir" || { echo "[m0] $name final HF push failed"; ok=1; }
+    else
+      publish "$dir" "runs/$name" || echo "[m0] $name recovery HF push failed" >&2
+    fi
   fi
   echo "[m0] $name exit $rc (124 = stopped at the time limit)"
   tail -3 "$dir/curve.txt"
   return "$ok"
 }
 
-stamp=$(date -u +%Y%m%d-%H%M)
+stamp=$(date -u +%Y%m%d-%H%M%S)-$RANDOM
 if [[ ${1:-} == prep || ${1:-} == full ]] && [ -n "${RUNPOD_POD_ID:-}" ]; then
   case "${HF_TOKEN:-}" in
     "" | *'{{'*) echo "[m0] set Runpod secret HF_TOKEN before prep or full" >&2; exit 1 ;;

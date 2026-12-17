@@ -18,6 +18,33 @@ bucket files, no motion prep, credential-free worker, and a reusable motion acto
 Training, export, offline evaluation and publication are separate commands. The M0
 recipe below documents the historical run, not the new budget or storage procedure.
 
+## Run names
+
+New full runs publish as `runs/<dataset>-<YYYYMMDD>-<GPU-hours>h-<gpu>/`.
+Both training recipes use LAFAN1 and one GPU. Use the trainer's **UTC start date**,
+even across midnight. GPU-hours are elapsed `started` → `finished` seconds on that
+GPU divided by 3600, rounded half up to two decimal places. This includes trainer
+startup, not rental setup, transfer, export, evaluation or the requested time limit.
+The worker records the actual `nvidia-smi` model in `gpu.txt`; the publisher refuses
+missing, ambiguous or unsupported hardware and invalid time intervals.
+
+The local directory keeps its unique working ID. Preview the final name offline with
+`python3 infra/run_name.py "$RUN"`. Use that name for `REPLAY_RUN`. For historical
+runs, replay accepts either column below and reuses the **original** bucket and cache
+path. Explicit `REPLAY_RUN_DIR` paths still take precedence. For direct `sync.sh`
+commands, use the stored ID, not a historical alias.
+
+| Existing stored ID | Readable name | Training time |
+|---|---|---|
+| `m0-full-20261214-1907` | `lafan1-20261214-2.00h-h100-sxm` | 2 h |
+| `lafan1-20261217-0130-packed` | `lafan1-20261217-0.80h-h100-sxm` | 48 min 10 s |
+
+The [aliases](infra/legacy-runs.txt) reserve both names without moving or rewriting
+checkpoints, caches or evaluations. Two runs can round to the same name. Final
+publication refuses a collision rather than overwriting a run or mixing evaluations.
+Keep the working directory and investigate; do not change measurements to force a new name.
+Use one publisher at a time: HF does not offer an atomic prefix reservation.
+
 ## Milestone 0
 
 Upstream `train.py SuperMimic-GenCoord-G1` on Unitree's G1 retarget of LAFAN1
@@ -98,12 +125,15 @@ For direct copies, supply `HF_TOKEN` via the environment, not `.env`:
 `pull PREFIX LOCAL_DIR` copies a LAFAN1 or run directory. Repeat `--include /pattern`
 to require specific files relative to that prefix (each `*` matches one path component).
 Downloads stage locally and check sizes before replacement. `push LOCAL_DIR PREFIX`
-publishes the full LAFAN1 set or a run under `runs/<same-directory-name>`. Copies can
-replace matching files but do not delete extras. A failed push may have copied some files:
-check the job log and retry from the retained volume. Keep the baseline intact.
+copies the full LAFAN1 set or a recovery directory under `runs/<same-directory-name>`.
+Recovery copies can replace matching files but do not delete extras. For new runs
+use the [packed publisher](packed-lafan1.md#export-and-publish-a-run-host-only).
 
-`m0.sh prep` publishes only the full set. `full` pushes every 10 minutes and once at
-the end. The separate one-clip smoke set and smoke run stay local, including offline
+`m0.sh prep` publishes only the full set. Historical `full` syncs every 10 minutes
+under its unique `m0-full-…` recovery ID. After successful training and export,
+`m0-push` publishes under the measured name; recovery copies remain in place.
+Failed jobs keep the recovery ID only. Inspect any partial publication before retrying.
+The separate one-clip smoke set and smoke run stay local, including offline
 W&B. Full runs use online W&B only with `WANDB_API_KEY` (use a private project).
 Outside Runpod, omitting `HF_TOKEN` keeps `m0.sh` local.
 

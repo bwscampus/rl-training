@@ -106,7 +106,11 @@ def test_staged_worker_is_bounded_local_only_and_never_evaluates(tmp_path, monke
     monkeypatch.setattr(train_packed, "verify", lambda pack: None)
     scripts = tmp_path / "tools"
     scripts.mkdir()
-    for name, text in {"git": "echo " + "b" * 40, "nvidia-smi": "echo H100"}.items():
+    nvidia = (
+        'test "$#" = 0 || test "$*" = "--query-gpu=name --format=csv,noheader" || exit 1\n'
+        "echo NVIDIA H100 80GB HBM3"
+    )
+    for name, text in {"git": "echo " + "b" * 40, "nvidia-smi": nvidia}.items():
         tool = scripts / name
         tool.write_text("#!/bin/sh\n" + text)
         tool.chmod(0o755)
@@ -134,6 +138,7 @@ time.sleep(60)
     )
     run = tmp_path / "runs/lafan1-test"
     train_packed.train(tmp_path, run.name, 1)
+    assert (run / "gpu.txt").read_text().strip() == "NVIDIA H100 80GB HBM3"
     assert (run / "exit_code").read_text().strip() == "124"
     assert (run / "checkpoint.tar").is_file() and (run / "curve.csv").is_file()
     assert set(p.suffix for p in run.rglob("*")) <= {

@@ -15,6 +15,7 @@ BUCKET = "bwscampus/supermimic"
 RUN = "runs/m0-full-20261214-1907"
 PACK = "library/lafan1/packed"
 TOKEN = "fake-hf-token"
+NAME = "lafan1-20261218-0.80h-h100-sxm"
 
 
 def entry(path):
@@ -205,8 +206,6 @@ def worker(tmp_path):
         (logs / name).write_bytes(b"abc")
     for name in (
         "args.txt",
-        "started",
-        "finished",
         "rl-training.sha",
         "mjlab_research.sha",
         "supermimic.sha",
@@ -219,6 +218,9 @@ def worker(tmp_path):
         ".env",
     ):
         (source / name).write_text("test")
+    (source / "started").write_text("2026-12-18T23:30:00Z\n")
+    (source / "finished").write_text("2026-12-19T00:18:10Z\n")
+    (source / "gpu.txt").write_text("NVIDIA H100 80GB HBM3\n")
     (source / "exit_code").write_text("124")
     (source / "lafan1.sha256").write_bytes(packed.MANIFEST.read_bytes())
     return source
@@ -227,14 +229,17 @@ def worker(tmp_path):
 def test_run_without_evaluation_or_export_is_publishable_but_not_overwritten(api, monkeypatch, worker):
     api.list_bucket_tree.return_value = []
     run(monkeypatch, "packed-push", worker)
-    uploaded = {name for _, name in api.batch_bucket_files.call_args.kwargs["add"]}
-    assert all(name.startswith("runs/lafan1-test/") for name in uploaded)
+    first, marker = api.batch_bucket_files.call_args_list
+    uploaded = {name for _, name in first.kwargs["add"]}
+    assert [name for _, name in marker.kwargs["add"]] == [f"runs/{NAME}/run.json"]
+    assert all(name.startswith(f"runs/{NAME}/") for name in uploaded)
     assert {n.split("/")[-1] for n in uploaded} == {
         "actor.pt",
         "world_model.pt",
         "args.txt",
         "started",
         "finished",
+        "gpu.txt",
         "exit_code",
         "curve.csv",
         "rl-training.sha",
@@ -242,12 +247,12 @@ def test_run_without_evaluation_or_export_is_publishable_but_not_overwritten(api
         "mjlab_research.sha",
         "lafan1.sha256",
     }
-    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path="runs/lafan1-test")]
+    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path=f"runs/{NAME}")]
     with pytest.raises(SystemExit, match="replace"):
         run(monkeypatch, "packed-push", worker)
     with pytest.raises(SystemExit, match="packed-push"):
         run(monkeypatch, "push", worker, "runs/lafan1-test")
-    api.batch_bucket_files.assert_called_once()
+    assert api.batch_bucket_files.call_count == 2
 
 
 def test_run_export_and_evaluation_are_published_separately(api, monkeypatch, worker, tmp_path):
@@ -264,13 +269,34 @@ def test_run_export_and_evaluation_are_published_separately(api, monkeypatch, wo
         (check / name).write_text("test")
     api.list_bucket_tree.return_value = []
     run(monkeypatch, "packed-push", worker)
-    uploads = api.batch_bucket_files.call_args.kwargs["add"]
-    assert (export / "actor.onnx", "runs/lafan1-test/export/actor.onnx") in uploads
-    assert all(name.startswith("runs/lafan1-test/") for _, name in uploads)
+    first, marker = api.batch_bucket_files.call_args_list
+    uploads = first.kwargs["add"]
+    assert (export / "actor.onnx", f"runs/{NAME}/export/actor.onnx") in uploads
+    assert all(name.startswith(f"runs/{NAME}/") for _, name in uploads)
+    published = json.loads(marker.kwargs["add"][0][0])
+    assert published == {"name": NAME, "id": worker.name, **json.loads(metadata)}
+
+    def download_identity(bucket_id, files, *, raise_on_missing_files):
+        assert bucket_id == BUCKET and raise_on_missing_files
+        ((key, path),) = files
+        assert key == f"runs/{NAME}/run.json"
+        path.write_text(json.dumps(published))
+
+    api.download_bucket_files.side_effect = download_identity
     run(monkeypatch, "evaluation-push", worker, check)
     assert {name for _, name in api.batch_bucket_files.call_args.kwargs["add"]} == {
-        f"evaluations/lafan1-test/{name}" for name in ("torch.csv", "onnx.csv", "summary.json", "parity.json")
+        f"evaluations/{NAME}/{name}" for name in ("torch.csv", "onnx.csv", "summary.json", "parity.json")
     }
+    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path=f"evaluations/{NAME}/")]
+    with pytest.raises(SystemExit, match="replace"):
+        run(monkeypatch, "evaluation-push", worker, check)
+    api.list_bucket_tree.return_value = []
+    for field in ("id", "actor_sha256", "onnx_sha256", "name"):
+        original = published[field]
+        published[field] = "different"
+        with pytest.raises(SystemExit, match="published run"):
+            run(monkeypatch, "evaluation-push", worker, check)
+        published[field] = original
     (check / "parity.json").write_text(metadata.replace(digest, "different"))
     with pytest.raises(SystemExit, match="does not match"):
         run(monkeypatch, "evaluation-push", worker, check)
@@ -278,4 +304,44 @@ def test_run_export_and_evaluation_are_published_separately(api, monkeypatch, wo
     (worker / "args.txt").symlink_to(worker / ".env")
     with pytest.raises(SystemExit, match="linked"):
         run(monkeypatch, "packed-push", worker)
-    assert api.batch_bucket_files.call_count == 2
+    assert api.batch_bucket_files.call_count == 3
+
+
+def test_m0_uses_the_same_final_namespace_and_cannot_overwrite(api, monkeypatch, worker):
+    full = worker.rename(worker.with_name("m0-full-20261218-233000-8123"))
+    (full / "export_exit_code").write_text("0")
+    api.list_bucket_tree.return_value = []
+    run(monkeypatch, "m0-push", full)
+    assert all(dest.startswith(f"runs/{NAME}/") for _, dest in api.batch_bucket_files.call_args.kwargs["add"])
+    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path=f"runs/{NAME}/")]
+    with pytest.raises(SystemExit, match="replace"):
+        run(monkeypatch, "m0-push", full)
+    (full / "exit_code").write_text("1")
+    with pytest.raises(SystemExit, match="successful"):
+        run(monkeypatch, "m0-push", full)
+    api.batch_bucket_files.assert_called_once()
+
+
+def test_reserved_alias_cannot_shadow_a_legacy_run(api, monkeypatch, worker):
+    (worker / "started").write_text("2026-12-17T01:30:00Z")
+    (worker / "finished").write_text("2026-12-17T02:18:10Z")
+    api.list_bucket_tree.return_value = []
+    with pytest.raises(SystemExit, match="legacy alias"):
+        run(monkeypatch, "packed-push", worker)
+    api.batch_bucket_files.assert_not_called()
+
+
+def test_existing_evaluation_reserves_its_run_name(api, monkeypatch, worker):
+    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path=f"evaluations/{NAME}")]
+    with pytest.raises(SystemExit, match="replace"):
+        run(monkeypatch, "packed-push", worker)
+    api.batch_bucket_files.assert_not_called()
+
+
+def test_failed_batch_never_marks_the_run_as_ready_for_evaluation(api, monkeypatch, worker):
+    api.list_bucket_tree.return_value = []
+    api.batch_bucket_files.side_effect = RuntimeError("partial")
+    with pytest.raises(SystemExit, match="packed-push failed"):
+        run(monkeypatch, "packed-push", worker)
+    api.batch_bucket_files.assert_called_once()
+    assert all(not key.endswith("/run.json") for _, key in api.batch_bucket_files.call_args.kwargs["add"])

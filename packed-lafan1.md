@@ -85,7 +85,7 @@ is `gtimeout` on some Macs). Use a trusted transport with host verification:
 
 ```bash
 mkdir "$RUN"
-timeout -k 5 180 ssh "$POD" "cd /workspace/runs/$ID && tar cf - checkpoint.tar args.txt train.log supermimic.sha mjlab_research.sha rl-training.sha started finished exit_code command.txt nvidia-smi.txt curve.txt curve.csv lafan1.sha256" > "$STAGE/final.tar"
+timeout -k 5 180 ssh "$POD" "cd /workspace/runs/$ID && tar cf - checkpoint.tar args.txt train.log supermimic.sha mjlab_research.sha rl-training.sha started finished gpu.txt exit_code command.txt nvidia-smi.txt curve.txt curve.csv lafan1.sha256" > "$STAGE/final.tar"
 tar -xf "$STAGE/final.tar" -C "$RUN"
 tar -xf "$RUN/checkpoint.tar" -C "$RUN"
 ```
@@ -107,22 +107,28 @@ MUJOCO_GL=disable "$SM/.venv/bin/python" infra/export_actor.py "$RUN" \
   --motion "$PACK" --output "$RUN/export"
 ```
 
-On the host with bucket write access, **only when approved**:
+Keep the working `$ID` and `$RUN` unchanged. After recovery, preview the
+[measured name](README.md#run-names) offline. On the host with bucket write
+access, **only when approved**:
 
 ```bash
+NAME=$(python3 infra/run_name.py "$RUN")
 bash infra/sync.sh packed-push "$RUN"
-bash infra/sync.sh ls "runs/$ID"
+bash infra/sync.sh ls "runs/$NAME"
 ```
 
 Publication is independent of evaluation. It accepts the complete unevaluated
 run with or without `export/`; export first to include it. Only the checkpoint
-pair, args, three SHAs, pack manifest, start/end, exit code, curve CSV and optional
-`export/{actor.onnx,contract.json}` go to `runs/$ID/`. The console log, full
-command, hardware report, tar, hidden files, W&B files and all other paths stay
-local. Restore via `bash infra/sync.sh pull "runs/$ID" NEW_LOCAL_RUN_DIR`.
-Both publishers reject linked files and existing IDs in their own prefix. Use
-one publisher per unique ID: HF batch writes are not compare-and-swap. If a
-batch fails, inspect the remote prefix; never retry by overwriting existing data.
+pair, args, three SHAs, pack manifest, start/end, GPU model, exit code, curve CSV
+and optional `export/{actor.onnx,contract.json}` go to `runs/$NAME/`, followed
+by `run.json` with the working ID, final name and actor/optional ONNX digests.
+The console log, full command, full hardware report, tar, hidden files and W&B
+files stay local. Restore to a new directory with
+`bash infra/sync.sh pull "runs/$NAME" "$BASE/$NAME"`.
+Both publishers reject linked files and existing destinations. A new run also
+refuses a reserved legacy alias or an existing evaluation with that name. Use
+one publisher at a time: HF batch writes are not compare-and-swap. If a batch
+fails, inspect the remote prefix; never retry by overwriting existing data.
 
 ### Actor contract
 
@@ -160,7 +166,8 @@ point `--export` there and omit `--baseline`. Keep its `torch.csv` as `M0_CSV`.
 For the new run:
 
 ```bash
-CHECK="$BASE/evaluations/$ID"
+NAME=$(python3 infra/run_name.py "$RUN")
+CHECK="$BASE/evaluations/$NAME"
 MUJOCO_GL=disable uv run --no-sync --project "$SM" --with onnxruntime==1.23.2 \
   python infra/validate_actor.py "$RUN" --motion "$PACK" --export "$RUN/export" \
   --output "$CHECK" --baseline "$M0_CSV"
@@ -178,8 +185,11 @@ tracking quality, generalization or safety. Only if separately approved:
 
 ```bash
 bash infra/sync.sh evaluation-push "$RUN" "$CHECK"
-bash infra/sync.sh ls "evaluations/$ID"
+bash infra/sync.sh ls "evaluations/$NAME"
 ```
 
-Only those four metric files are sent to `evaluations/$ID/`. No training,
-run publication or evaluation invokes another stage automatically.
+Only those four metric files are sent to `evaluations/$NAME/`. Publication
+checks the local parity report against the actor and graph, and requires the
+matching `runs/$NAME/run.json` from a successful packed publication. Scoring
+itself stays offline and does not require a published run. No training, run
+publication or evaluation invokes another stage automatically.

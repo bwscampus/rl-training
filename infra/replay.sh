@@ -55,6 +55,15 @@ load_env "$ENV_FILE"
 SM_WS=${SUPERMIMIC_WS:-$HOME/supermimic_ws}
 DATA=${REPLAY_DATA:-$HOME/supermimic-data}
 RUN_NAME=${REPLAY_RUN:-m0-full-20261214-1907}
+if [ -z "${REPLAY_RUN_DIR:-}" ]; then
+  while read -r id label; do
+    if [[ $RUN_NAME == "$id" || $RUN_NAME == "$label" ]]; then
+      RUN_NAME=$id
+      say "run $label (stored as $id)"
+      break
+    fi
+  done < "$RL/infra/legacy-runs.txt"
+fi
 RUN_DIR=${REPLAY_RUN_DIR:-$DATA/$RUN_NAME}
 MOTION=${REPLAY_MOTION:-$DATA/lafan1-packed}
 PACK=(motion_names.json joint_names.json fps.npy motion_ends.npy joint_pos.npy joint_vel.npy
