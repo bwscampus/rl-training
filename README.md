@@ -18,6 +18,10 @@ bucket files, no motion prep, credential-free worker, and a reusable motion acto
 Training, export, offline evaluation and publication are separate commands. The M0
 recipe below documents the historical run, not the new budget or storage procedure.
 
+**New motion libraries:** [offline preprocessing](motion-library.md) takes staged
+G1 CSVs, bounded BONES-SEED archive samples or an experimental phone input. It
+stops at a verified 50 Hz pack. Publication is separate and never updates M0.
+
 ## Milestone 0
 
 Upstream `train.py SuperMimic-GenCoord-G1` on Unitree's G1 retarget of LAFAN1
@@ -43,6 +47,8 @@ The paper's cosine LR schedule isn't in the release, so the LR stays at a consta
 | `infra/sync.sh`, `infra/bucket.py` | List, push and pull via the Hub bucket SDK in an isolated uv environment, separate from upstream |
 | `infra/prep_lafan.py` | LAFAN1 from Hugging Face (`lvhaidong/LAFAN1_Retargeting_Dataset`, `g1/`) through mjlab's own `csv_to_npz` and `pack_motions` |
 | `infra/prep_bones.py` | Local BONES-SEED G1 pilot: named CSV columns, CPU resampling and body-height filters, packed clips and a hashed manifest |
+| `infra/preprocess.py`, `infra/phone_pose.py` | One-shot staged CPU build; optional in-place phone pose stage |
+| `infra/motion_library.py`, `infra/publish_library.py` | Offline integrity and M0 comparison; separate host-only private version publisher |
 | `infra/m0.sh` | `test`, `prep`, `smoke`, `full`, `all` (then the pod terminates itself) |
 | `infra/train_packed.py` | Time-limited local worker for the verified 40-clip pack; rotating recovery archive, no remote side effects |
 | `infra/export_actor.py`, `infra/validate_actor.py` | Standalone motion actor export; separately, same-input parity and matched-start rollouts |
@@ -76,6 +82,7 @@ not a model or dataset repository. Keys are case-sensitive and start at the buck
 |---|---|
 | `library/lafan1/{csv,npz,packed}/` | Full 40-clip set including `run1_subject5`; the packed directory contains `motion_names.json` and the arrays |
 | `library/bones-seed/g1.tar.gz` | Original G1 archive only; no bucket transfer or changes by the pilot converter |
+| `library/<source>/v-<nonce>-<manifest digest>/` | New private packed libraries only; `manifest.sha256` is the completion marker |
 | `runs/m0-full-20261214-1907/` | M0 baseline: `args.txt`, `logs/` checkpoints, `export/`, curves and logs. New full runs use `runs/<run>/` |
 | `evaluations/<run>/` | Separate opt-in `evaluation-push` of offline metrics; neither training nor scoring publishes |
 
