@@ -123,6 +123,26 @@ RUN = "m0-full-20261214-1907"
 PACK = "lafan1-packed"
 
 
+@pytest.mark.parametrize(
+    "label,stored",
+    [
+        ("lafan1-20261214-2.00h-h100-sxm", RUN),
+        ("lafan1-20261217-0.80h-h100-sxm", "lafan1-20261217-0130-packed"),
+        ("lafan1-20261218-0.80h-h100-sxm", "lafan1-20261218-0.80h-h100-sxm"),
+    ],
+)
+def test_readable_name_and_storage_id_share_one_cache(home, label, stored):
+    result = replay(home, env_file=HF, REPLAY_RUN=label)
+    assert result.returncode == 0, result.stderr
+    assert any(line.startswith(f"bucket pull runs/{stored} ") for line in calls(home))
+    (home / "fake" / "calls").unlink()
+    for name in (stored, label):
+        result = replay(home, "check", REPLAY_RUN=name)
+        assert result.returncode == 0, result.stderr
+        assert label in result.stdout and f"supermimic-data/{stored}" in result.stdout
+    assert not any(line.startswith("bucket") for line in calls(home))
+
+
 def test_first_run_pins_syncs_pulls_and_launches_then_a_rerun_reuses_pins_and_refreshes_data(home):
     r = replay(home, env_file=HF)
     assert r.returncode == 0, r.stderr

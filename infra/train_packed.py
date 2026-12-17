@@ -99,6 +99,10 @@ def train(ws, run_id, seconds):
     shutil.copyfile(MANIFEST, run / MANIFEST.name)
     with (run / "nvidia-smi.txt").open("w") as f:
         subprocess.run(["nvidia-smi"], check=True, stdout=f, timeout=10)
+    with (run / "gpu.txt").open("w") as f:
+        subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], check=True, stdout=f, timeout=10
+        )
     args = [
         TASK,
         "--motion-file",

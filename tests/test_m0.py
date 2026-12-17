@@ -53,7 +53,11 @@ def ws(tmp_path):
         )
     fake = tmp_path / "fake"
     (fake / "bin").mkdir(parents=True)
-    for name, body in (("uv", FAKE_UV), ("curl", FAKE_FAIL)):
+    for name, body in (
+        ("uv", FAKE_UV),
+        ("curl", FAKE_FAIL),
+        ("nvidia-smi", "#!/bin/sh\necho NVIDIA H100 80GB HBM3\n"),
+    ):
         exe = fake / "bin" / name
         exe.write_text(body)
         exe.chmod(0o755)
@@ -85,6 +89,7 @@ def test_a_run_records_its_commits_command_and_curve_outside_the_repos(ws):
     assert r.returncode == 0, r.stderr
     d = run_dir(ws)
     assert d.name.startswith("m0-full-")
+    assert (d / "gpu.txt").read_text().strip() == "NVIDIA H100 80GB HBM3"
     for f in (
         "supermimic.sha",
         "mjlab_research.sha",
@@ -155,9 +160,18 @@ def test_all_publishes_only_lafan_and_periodic_and_final_full_run(ws):
     assert uploads[0].endswith(f"push {ws}/motions/lafan1 library/lafan1")
     (full,) = (ws / "runs").glob("m0-full-*")
     assert len(uploads) >= 3
-    assert all(line.endswith(f"push {full} runs/{full.name}") for line in uploads[1:])
+    assert all(line.endswith(f"push {full} runs/{full.name}") for line in uploads[1:-1])
+    assert uploads[-1].endswith(f"m0-push {full}")
     assert not (ws / "fake" / "leak").exists()
     assert "test-token" not in r.stdout + r.stderr + "".join(uploads)
+
+
+def test_failed_full_run_only_publishes_recovery(ws):
+    r = m0(ws, "full", HF_TOKEN="test-token", FAKE_TRAIN_RC="1")
+    assert r.returncode != 0
+    full = run_dir(ws)
+    (upload,) = (ws / "fake" / "uploads").read_text().splitlines()
+    assert upload.endswith(f"push {full} runs/{full.name}")
 
 
 @pytest.mark.parametrize("token", ["", "{{ RUNPOD_SECRET_HF_TOKEN }}"])
