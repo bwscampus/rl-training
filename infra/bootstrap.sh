@@ -13,6 +13,15 @@ set -euo pipefail
 export -n HF_TOKEN
 
 WS=${WS:-/workspace}
+staged=false
+if [[ ${1:-} == --staged ]]; then
+  staged=true
+  unset HF_TOKEN WANDB_API_KEY RUNPOD_API_KEY
+  export GIT_TERMINAL_PROMPT=0
+elif [[ $# -ne 0 ]]; then
+  echo "usage: bootstrap.sh [--staged]" >&2
+  exit 2
+fi
 RL_URL=${RL_URL:-https://github.com/bwscampus/rl-training.git}
 RL_REF=${RL_REF:-main}
 RL=$WS/rl-training
@@ -53,10 +62,16 @@ dpkg -s libgl1 libegl1 build-essential >/dev/null 2>&1 || {
   apt-get update -qq && apt-get install -y -qq libgl1 libegl1 libglib2.0-0 build-essential
 }
 
-checkout "$RL_URL" "$RL_REF" "$RL"
-if [ -n "${RUNPOD_POD_ID:-}${HF_TOKEN:-}" ]; then
-  HF_TOKEN=${HF_TOKEN:-} "$RL/infra/sync.sh" ls library/lafan1/packed >/dev/null
-  echo "[bootstrap] private HF bucket reachable"
+if $staged; then
+  command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3; }
+  grep -Eq '^[a-f0-9]{40}$' "$RL/rl-training.sha"
+  python3 "$RL/infra/packed.py" "$WS/motions/lafan1/packed"
+else
+  checkout "$RL_URL" "$RL_REF" "$RL"
+  if [ -n "${RUNPOD_POD_ID:-}${HF_TOKEN:-}" ]; then
+    HF_TOKEN=${HF_TOKEN:-} "$RL/infra/sync.sh" ls library/lafan1/packed >/dev/null
+    echo "[bootstrap] private HF bucket reachable"
+  fi
 fi
 for name in supermimic mjlab_research; do
   checkout "$(pin $name url)" "$(pin $name sha)" "$SMWS/$name"
@@ -65,6 +80,13 @@ done
 (cd "$SMWS/supermimic" && uv sync --locked)
 
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || echo "[bootstrap] no GPU visible"
-"$SMWS/supermimic/.venv/bin/python" -c "import torch; print('[bootstrap] torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+"$SMWS/supermimic/.venv/bin/python" - "$staged" <<'PY'
+import sys
+import torch
+
+print("[bootstrap] torch", torch.__version__, "cuda", torch.cuda.is_available())
+if sys.argv[1] == "true" and not (torch.cuda.is_available() and "H100" in torch.cuda.get_device_name()):
+    raise SystemExit("Staged training requires a visible H100")
+PY
 
 echo "[bootstrap] done"

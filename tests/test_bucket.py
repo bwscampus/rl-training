@@ -1,11 +1,13 @@
 """Exercise the HF client contract with synthetic trees, never a live bucket."""
 
+import hashlib
 import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import create_autospec
 
 import bucket
+import packed
 import pytest
 from huggingface_hub import BucketFile, BucketFolder, HfApi
 
@@ -176,3 +178,104 @@ def test_listing_does_not_download_raw_data(api, tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         run(monkeypatch, "pull", "library", tmp_path)
     api.download_bucket_files.assert_not_called()
+
+
+def test_packed_pull_only_the_ten_exact_names(api, monkeypatch, tmp_path):
+    names = set(packed.manifest())
+    monkeypatch.setattr(packed, "manifest", lambda: dict.fromkeys(names, hashlib.sha256(b"abc").hexdigest()))
+    dest = tmp_path / "pack"
+    api.list_bucket_tree.return_value = [
+        entry(f"{PACK}/{name}") for name in names | {"leftover.npz", "a.csv", "other.npy"}
+    ]
+    api.download_bucket_files.side_effect = download
+    run(monkeypatch, "packed-pull", dest)
+    api.list_bucket_tree.assert_called_once_with(BUCKET, prefix=PACK, recursive=True)
+    assert {p.name for p in dest.iterdir()} == names
+    assert {f.path for f, _ in api.download_bucket_files.call_args.args[1]} == {f"{PACK}/{n}" for n in names}
+    with pytest.raises(SystemExit):
+        run(monkeypatch, "packed-pull", dest)
+
+
+@pytest.fixture
+def worker(tmp_path):
+    source = tmp_path / "lafan1-test"
+    logs = source / "logs/SuperMimic-GenCoord-G1/2026-12-14_19-11-12"
+    logs.mkdir(parents=True)
+    for name in ("actor.pt", "world_model.pt", "extra.pt"):
+        (logs / name).write_bytes(b"abc")
+    for name in (
+        "args.txt",
+        "started",
+        "finished",
+        "rl-training.sha",
+        "mjlab_research.sha",
+        "supermimic.sha",
+        "curve.csv",
+        "train.log",
+        "checkpoint.tar",
+        "command.txt",
+        "parity.json",
+        "torch.csv",
+        ".env",
+    ):
+        (source / name).write_text("test")
+    (source / "exit_code").write_text("124")
+    (source / "lafan1.sha256").write_bytes(packed.MANIFEST.read_bytes())
+    return source
+
+
+def test_run_without_evaluation_or_export_is_publishable_but_not_overwritten(api, monkeypatch, worker):
+    api.list_bucket_tree.return_value = []
+    run(monkeypatch, "packed-push", worker)
+    uploaded = {name for _, name in api.batch_bucket_files.call_args.kwargs["add"]}
+    assert all(name.startswith("runs/lafan1-test/") for name in uploaded)
+    assert {n.split("/")[-1] for n in uploaded} == {
+        "actor.pt",
+        "world_model.pt",
+        "args.txt",
+        "started",
+        "finished",
+        "exit_code",
+        "curve.csv",
+        "rl-training.sha",
+        "supermimic.sha",
+        "mjlab_research.sha",
+        "lafan1.sha256",
+    }
+    api.list_bucket_tree.return_value = [BucketFolder(type="directory", path="runs/lafan1-test")]
+    with pytest.raises(SystemExit, match="replace"):
+        run(monkeypatch, "packed-push", worker)
+    with pytest.raises(SystemExit, match="packed-push"):
+        run(monkeypatch, "push", worker, "runs/lafan1-test")
+    api.batch_bucket_files.assert_called_once()
+
+
+def test_run_export_and_evaluation_are_published_separately(api, monkeypatch, worker, tmp_path):
+    check = tmp_path / "check"
+    check.mkdir()
+    export = worker / "export"
+    export.mkdir()
+    (export / "actor.onnx").write_bytes(b"abc")
+    digest = packed.sha256(export / "actor.onnx")
+    metadata = json.dumps({"actor_sha256": digest, "onnx_sha256": digest})
+    (export / "contract.json").write_text(metadata)
+    (check / "parity.json").write_text(metadata)
+    for name in ("torch.csv", "onnx.csv", "summary.json", ".env", "train.log", "actor.pt"):
+        (check / name).write_text("test")
+    api.list_bucket_tree.return_value = []
+    run(monkeypatch, "packed-push", worker)
+    uploads = api.batch_bucket_files.call_args.kwargs["add"]
+    assert (export / "actor.onnx", "runs/lafan1-test/export/actor.onnx") in uploads
+    assert all(name.startswith("runs/lafan1-test/") for _, name in uploads)
+    run(monkeypatch, "evaluation-push", worker, check)
+    assert {name for _, name in api.batch_bucket_files.call_args.kwargs["add"]} == {
+        f"evaluations/lafan1-test/{name}" for name in ("torch.csv", "onnx.csv", "summary.json", "parity.json")
+    }
+    (check / "parity.json").write_text(metadata.replace(digest, "different"))
+    with pytest.raises(SystemExit, match="does not match"):
+        run(monkeypatch, "evaluation-push", worker, check)
+    (worker / "args.txt").unlink()
+    (worker / "args.txt").symlink_to(worker / ".env")
+    with pytest.raises(SystemExit, match="linked"):
+        run(monkeypatch, "packed-push", worker)
+    assert api.batch_bucket_files.call_count == 2
