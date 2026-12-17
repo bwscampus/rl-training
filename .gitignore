@@ -232,6 +232,10 @@ archive/g1-training/suites/*/runs/
 *.csv
 *.pt
 *.onnx
+*.mp4
+*.mov
+*.task
+g1.tar.gz
 wandb/
 logs/
 runs/
