@@ -1,0 +1,14 @@
+{
+  "release": "v-d81ad7a45d524467ba8ef51ec81bd780-7b986a7dcd71e42b9d9b7e8cbaa44f2e8378c3e59a1617cd1c30e4d2f7987e83",
+  "overrides": [
+    {
+      "pack": "packed",
+      "index": 127487,
+      "review_id": "P-7b986a7dcd71-127487",
+      "inventory_row_sha256": "19eb16130f3e398327ff3444b951c812e79f9d5a476548a42a2c1d145f332088",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual review: feet are below ground and the motion appears stuck."
+    }
+  ]
+}
