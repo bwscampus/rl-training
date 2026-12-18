@@ -392,10 +392,12 @@ cue has the same number. Controls and batch limits are unchanged. Record `includ
 `keep excluded` or `unsure` in `decision`, plus optional `notes`. Blank means
 pending. No decision is applied automatically.
 
-Separately, **packed 127487** remains viewable (`play 127487`), but its feet
-penetrate the floor and manual review ruled it out of the next training selection.
-It is not one of the 6,907 pending rows. See the [release-specific override](infra/bones-review-overrides.json)
-and [selection requirements](motion-library.md#full-bones-seed-g1).
+Separately, the [reviewed selection](motion-library.md#reviewed-bones-seed-selection)
+removes original packed indices **39948, 40072, 127487, 127660, 127749 and 129557**.
+127487 had a foot below ground; the other five appeared static. 128246 stays in.
+These decisions do not change the 6,907 pending rows. Playback still uses original
+indices (`play 127487`); use only the verified reviewed pack for training and
+separate coverage, never the original `packed/`.
 
 ## Licences
 

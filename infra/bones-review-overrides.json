@@ -9,6 +9,51 @@
       "decision": "keep excluded",
       "eligible_for_next_training": false,
       "rationale": "Manual review: feet are below ground and the motion appears stuck."
+    },
+    {
+      "pack": "packed",
+      "index": 127660,
+      "review_id": "P-7b986a7dcd71-127660",
+      "inventory_row_sha256": "e93a90cd371234ec77e4441479689d6fd4d0857f7e8103b8e9f4d96c6f33c788",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual movement screen: appeared static."
+    },
+    {
+      "pack": "packed",
+      "index": 127749,
+      "review_id": "P-7b986a7dcd71-127749",
+      "inventory_row_sha256": "d08dec27d5afa808dede09262506303bd86e9cbb43209f8dd5240acc27b491c8",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual movement screen: appeared static."
+    },
+    {
+      "pack": "packed",
+      "index": 129557,
+      "review_id": "P-7b986a7dcd71-129557",
+      "inventory_row_sha256": "ce35e988511d3fb9531a712259e2ed014ff9686df713b7bb496650da7762cd69",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual movement screen: appeared static."
+    },
+    {
+      "pack": "packed",
+      "index": 40072,
+      "review_id": "P-7b986a7dcd71-40072",
+      "inventory_row_sha256": "08f583a6384436aa9a61b8ef2d322fff9f95bef07602410b2b7cc4e4d08b9304",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual movement screen: appeared static."
+    },
+    {
+      "pack": "packed",
+      "index": 39948,
+      "review_id": "P-7b986a7dcd71-39948",
+      "inventory_row_sha256": "11bfd508dafcfc99ca99b46d1e8d645fde4140043bb83f2d615bab2dcb82c1ec",
+      "decision": "keep excluded",
+      "eligible_for_next_training": false,
+      "rationale": "Manual movement screen: appeared static."
     }
   ]
 }
