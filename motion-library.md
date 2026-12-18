@@ -190,16 +190,6 @@ elapsed seconds, free bytes and peak RSS (`ru_maxrss`, KiB on Linux).
   named 120 Hz channels, cm and extrinsic xyz degrees → metres, XYZW and
   radians, then pinned `MotionLoader` → WXYZ and velocities on CPU.
 
-**Next selection:** do not train directly on the unmodified v004 pack. Apply
-[the manual override ledger](infra/bones-review-overrides.json) when building
-the next selection. Packed index 127487 is ineligible; this is not a rule for
-mirrors or other clips. Match the exact release, zero-based index **within the
-specified pack**, and `inventory_row_sha256` (SHA-256 of the UTF-8 bytes of
-`json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"))`).
-Stop on any mismatch. Neither the viewer nor the original loader applies this
-ledger or edits the saved release. The excluded review CSV is pending input,
-not an approved inclusion list.
-
 `appendix-e-partial-v1` applies the [pilot name examples and body-height
 rules](README.md#milestone-1-local-bones-seed-pilot), **after** converting
 valid inputs. First reason wins: name, penetration, elevated support.
@@ -214,6 +204,53 @@ transfer and verification, and set a separate spend/time ceiling. Before
 acceptance inspect samples and round-trip on a sized worker with the pinned
 reader: unlike the streaming verifier it eagerly allocates the entire selected
 pack **twice** on CPU. The existing training launcher still requires LAFAN1.
+
+### Reviewed BONES-SEED selection
+
+Do not train or measure coverage on the original v004 `packed/`. The [manual
+ledger](infra/bones-review-overrides.json) removes **only** original zero-based
+packed indices 39948, 40072, 127487, 127660, 127749 and 129557. No inferred
+mirror decisions, no approvals from `excluded/`. The reviewed selection has
+135,307 clips and 49,861,596 frames at 50 Hz (−6 clips, −4,020 frames).
+Original 128246 is reviewed index 128241. Playback still takes original indices.
+
+From the offline preview cache, create a **new** directory outside Git and
+the release (or use `--cache` with the directory holding `manifest.json` and
+`inventory.jsonl.gz`). This never downloads data or edits the cache. Only the
+repository ledger is authoritative, not an old cache copy or editable CSV.
+
+```bash
+VIEW="$HOME/supermimic-data/bones-reviewed/29f9ab21e80b"
+python infra/reviewed_bones.py select "$VIEW"
+```
+
+`selection.json` is the pinned index, **not** a loadable pack. Each entry maps
+its dense array position to the original packed index, original `[start,end)`,
+reviewed exclusive end and payload hash. The selection digest binds the pinned
+release, ledger bytes, ordered identities, offsets and payloads. Overrides must
+match the release, tree, index, review ID and `inventory_row_sha256` (SHA-256 of
+the UTF-8 bytes of `json.dumps(row, sort_keys=True, ensure_ascii=True,
+separators=(",", ":"))`). A policy change needs a new reviewed digest and new
+directory. Keep all outputs private.
+
+On an approved staging host only, place just `selection.json` in a fresh
+private `$VIEW` outside Git. `$SOURCE` is a separate staged directory holding
+the pinned original `packed/` (ten files; `excluded/` is not needed). Allow
+~14.2 GB **additional** disk for dense output, plus headroom.
+
+```bash
+python infra/reviewed_bones.py build "$VIEW" "$SOURCE" || exit 1
+PACK=$(python infra/reviewed_bones.py verify "$VIEW") || exit 1
+```
+
+`build` checks the ten source hashes, copies retained ranges from all six
+arrays, rebuilds the names and offsets, and verifies before renaming into
+`$VIEW/packed`. Run `verify` immediately before **each** consumer and use only
+the returned `$PACK` path (Python: `reviewed_bones.verified_pack(view_root)`).
+Record the same selection SHA-256 for training and separate coverage.
+Verification checks the exact index, names, ends, joints, fps, array layout,
+each retained payload and EOF. The stock loader reads every dense frame and
+ignores sidecars: never fall back to the original path or shorten only its index.
 
 ### Bounded cost benchmark
 
