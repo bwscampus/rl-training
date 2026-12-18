@@ -227,11 +227,21 @@ the repos, dependencies and playback files first, then use `UV_OFFLINE=1`.
 default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.
 Pick a reference clip in **Motion Clip**. The solid robot is controlled by the saved
 actor in simulation. The ghosts show the reference and SuperMimic's world-model prediction.
-The first clip is active at startup. Selecting a clip, pressing Reset Environment or
-reaching an automatic reset samples a frame in the selected clip. This is visual
-inspection, not a benchmark. Pause, Step,
-Reset Environment and speed are in the Controls panel. A "software WebGL" banner is
-harmless. **Ctrl-C** in the terminal stops the viewer.
+Playback starts at the first frame. Changing **Motion Clip** or pressing **Reset Environment**
+starts the selected clip at its own frame zero. A normal loop plays through the last
+frame and restarts the same clip. Pause, Step, Reset Environment and speed are in
+the Controls panel. A "software WebGL" banner is harmless. **Ctrl-C** stops the viewer.
+
+**Drift stays visible.** Interactive replay skips the training episode timeout and
+keeps timed resampling beyond the clip length. It reports the first crossing of each
+tracking threshold in **Info** and the terminal, then continues simulating the saved
+controller, even if the robot falls. For M0, `anchor_pos` means a pelvis height
+difference greater than 25 cm; `anchor_ori` means the pelvis-local vertical components
+of unit gravity differ by more than 0.8 (not radians). Neither tests horizontal drift
+or yaw. A loop with warnings means the reference finished, not that tracking succeeded.
+Replay reserves at least 128 contacts to avoid dropping contacts during falls and
+pauses on nonfinite physics or other unexpected terminations. Training and evaluation
+keep their original termination rules.
 
 **Settings** (all optional, in `.env` or the environment, which wins): `SUPERMIMIC_WS`,
 `REPLAY_DATA`, `REPLAY_RUN`, `REPLAY_RUN_DIR`, `REPLAY_MOTION` (a packed directory or one
@@ -258,17 +268,14 @@ already on this machine:
 Open `http://127.0.0.1:8080` yourself. The first argument is the local training run
 ID, its alias, or a run directory path (use `./` for a relative directory). The rest
 are 1–16 distinct **original packed indices** in dropdown order. For example,
-`BONES-SEED v1 · 1856` means original packed index 1856. This is the same upstream CPU viewer and sampled
-playback, not the raw pose preview or a training eligibility check.
+`BONES-SEED v1 · 1856` means original packed index 1856. This uses the same upstream CPU viewer
+and controller, not the raw pose preview or a training eligibility check.
 
-**To watch from the beginning:** click **Pause**, select the clip, then **Reset Environment**.
-In **Controls → Commands → Motion**, set **Frame** to the start printed in the
-terminal, click **Start Here**, then **Play**. The slider spans all loaded clips:
-for the order above use 0, 164 or 568 respectively. Reset Environment alone starts
-at a random frame. Keep the global scrubber within the selected clip's range:
-**Start Here** overrides the frame, not the dropdown selection. M0 can reset
-early for tracking errors or after its 500-step (10 s) episode limit. To continue
-inspecting a longer clip, repeat the steps with a later frame in the printed range.
+**To inspect a later frame:** click **Pause**, select the clip, then set
+**Controls → Commands → Motion → Frame**, click **Start Here**, and **Play**.
+The slider spans all loaded clips: stay within the selected range printed in the
+terminal (0–163, 164–567 and 568–842 for the example). **Start Here** overrides
+the current frame, not the dropdown selection or where the next loop starts.
 
 This offline shortcut uses exported `SUPERMIMIC_WS`, `REPLAY_DATA` and `REPLAY_PORT`
 or their usual defaults, not `.env`. It verifies the cached clips and passes temporary
