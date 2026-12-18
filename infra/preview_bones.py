@@ -240,7 +240,7 @@ def cue(pack, index):
     return EXAMPLES[index] if pack == "packed" and index in EXAMPLES else (0, 0, "start")
 
 
-def references(cache, indices, online, pack="packed"):
+def reference_arrays(cache, indices, online, pack="packed"):
     require(0 < len(indices) <= 16 and len(set(indices)) == len(indices), "select 1-16 distinct indices")
     rows, stats = inventory_rows(cache, pack, online, indices)
     sizes = {i: (r["end"] - r["start"]) * FRAME_BYTES for i, r in rows.items()}
@@ -261,11 +261,19 @@ def references(cache, indices, online, pack="packed"):
         for key, width in WIDTHS.items():
             arrays[key] = np.frombuffer(stream.read(n * width * 4), "<f4").reshape(n, width)
         require(not check_arrays(arrays, n), "invalid pose")
+        clips.append((i, row["clip"], arrays))
+    return clips
+
+
+def references(cache, indices, online, pack="packed"):
+    clips = []
+    for i, name, arrays in reference_arrays(cache, indices, online, pack):
         qpos = np.column_stack([arrays[k] for k in ("root_pos_w", "root_quat_w", "joint_pos")])
+        n = len(qpos)
         start, end, label = cue(pack, i)
         require(0 <= start <= end < n, "cue outside clip")
-        print(f"{pack} {i}: {n} frames, {len(data)} bytes, {label} {start}-{end}", flush=True)
-        clips.append((i, row["clip"], qpos))
+        print(f"{pack} {i}: {n} frames, {n * FRAME_BYTES} bytes, {label} {start}-{end}", flush=True)
+        clips.append((i, name, qpos))
     return clips
 
 
