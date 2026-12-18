@@ -2,9 +2,11 @@
 
 import argparse
 import os
+from bisect import bisect_right
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import RLock
 
 from run_checkpoint import load_models, load_training_config, newest_checkpoint
 
@@ -31,14 +33,32 @@ def bones_files(indices):
 
 
 def print_bones_frames(motion):
-    print("Resets sample a frame in the selected clip.")
-    print(
-        "For a specific start: Pause > select clip > Reset Environment > Commands > Motion > Frame > Start Here > Play"
-    )
+    print("Resets and loops start at the first frame of the selected clip.")
+    print("For a specific start: Pause > select clip > Commands > Motion > Frame > Start Here > Play")
     start = 0
     for name, end in zip(motion.motion_names, motion.motion_ends.tolist(), strict=True):
         print(f"  {name}: Frame {start} (range {start}-{end - 1})", flush=True)
         start = end
+
+
+TRACKING = ("anchor_pos", "anchor_ori")
+
+
+def configure_replay(env_cfg):
+    """Measure tracking at the usual pre-reset point without terminating the simulation."""
+    from mjlab.envs.mdp.terminations import nan_detection
+    from mjlab.managers.metrics_manager import MetricsTermCfg
+    from mjlab.managers.termination_manager import TerminationTermCfg
+
+    env_cfg.terminations.pop("time_out", None)
+    for name in TRACKING:
+        term = env_cfg.terminations.pop(name)
+        env_cfg.metrics[name] = MetricsTermCfg(func=term.func, params=term.params)
+    env_cfg.terminations.setdefault("nan_detection", TerminationTermCfg(func=nan_detection))
+    env_cfg.sim.nconmax = max(env_cfg.sim.nconmax or 0, 128)
+    motion = env_cfg.commands["motion"]
+    motion.sampling_mode = "start"
+    motion.resampling_time_range = (1e9, 1e9)
 
 
 def main() -> None:
@@ -64,22 +84,78 @@ def main() -> None:
     from supermimic.scripts.viewers import SuperMimicViserViewer, create_wm_vis_model
 
     class SelectedClipViewer(SuperMimicViserViewer):
-        """Use the dropdown's own sampler on startup and after mjlab's automatic resets too."""
+        """Show only the selected start, never mjlab's intermediate sampled reset pose."""
 
         def setup(self):
+            self._sim_lock = RLock()
+            self.ends = motion.motion_ends.tolist()
             super().setup()
             self.reset_environment()
 
+        def reset_environment(self):
+            """Keep Viser's scene reader out across both halves of SuperMimic's reset."""
+            with self._sim_lock:
+                super().reset_environment()
+
+        def _apply_selected_clip(self):
+            self.warned = set()
+            start = self.ends[self._selected_clip_idx - 1] if self._selected_clip_idx else 0
+            base = self.env.unwrapped
+            command._scrubber_handles[0].value = start
+            command.reset_to_frame(command.time_steps.new_zeros(1), start)
+            base.scene.write_data_to_sim()
+            base.sim.forward()
+            command.update_relative_body_poses()
+            base.sim.sense()
+            base.observation_manager.compute(update_history=True)
+
+        def _handle_gui_reset(self, all_envs):
+            super()._handle_gui_reset(all_envs)
+            self.reset_wm_visualizer()
+            self._last_error = None
+            self.warned = set()
+
         def step_and_predict(self, *, force=False):
-            stepped = super().step_and_predict(force=force)
-            if stepped and self.env.unwrapped.reset_buf[0]:
-                with self._sim_lock:
+            with self._sim_lock:
+                target = command.time_steps.clone()
+                stepped = super().step_and_predict(force=force)
+                if not stepped:
+                    return False
+                base = self.env.unwrapped
+                metrics = dict(base.metrics_manager.get_active_iterable_terms(0))
+                for name in TRACKING:
+                    if metrics[name][0] and name not in self.warned:
+                        self.warned.add(name)
+                        self._last_error = f"Tracking drift: {name} at {self.position(target.item())}."
+                        print(self._last_error, flush=True)
+                if not base.reset_buf[0]:
+                    return True
+                terms = base.termination_manager
+                reasons = [name for name in terms.active_terms if terms.get_term(name)[0]]
+                position = self.position(target.item())
+                self.reset_wm_visualizer()
+                if reasons != ["motion_end"]:
+                    self._last_error = f"Stopped: {', '.join(reasons)} at {position}."
+                    print(self._last_error, flush=True)
                     self._apply_selected_clip()
-            return stepped
+                    self.pause()
+                    self._sync_ui_state()
+                    return False
+                result = f"drift: {', '.join(sorted(self.warned))}" if self.warned else "motion_end"
+                print(f"Loop: {position} ({result}).", flush=True)
+                self._last_error = f"Last loop: {result}." if self.warned else None
+                self._apply_selected_clip()
+                return True
+
+        def position(self, frame):
+            index = bisect_right(self.ends, frame)
+            start = self.ends[index - 1] if index else 0
+            clip = f"BONES-SEED v1 · {args.bones[index]}" if args.bones else f"clip {index + 1}"
+            return f"{clip}, local frame {frame - start}/{self.ends[index] - start - 1}"
 
     cfg = load_training_config(args.run)
+    configure_replay(cfg.env)
     motion_cfg = cfg.env.commands["motion"]
-    motion_cfg.sampling_mode = "uniform"
     device = setup_device(args.device)
     selection = bones_files(args.bones) if args.bones else nullcontext(str(args.motion.resolve()))
     with selection as files:
@@ -87,7 +163,8 @@ def main() -> None:
         env = create_env(cfg.env, 1, device)
     try:
         actor, wm = load_models(cfg.runner, env, checkpoint, device)
-        motion = env.unwrapped.command_manager.get_term("motion").motion
+        command = env.unwrapped.command_manager.get_term("motion")
+        motion = command.motion
         server = viser.ViserServer(host="127.0.0.1", port=args.port, label="SuperMimic")
         try:
             viewer = SelectedClipViewer(
