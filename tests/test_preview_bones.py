@@ -3,12 +3,14 @@ import hashlib
 import json
 import sys
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
 import preview_bones as preview
 import pytest
+from replay import bones_files
 
 from tests.test_bones_full import fixture as fixture
 from tests.test_bones_full import full
@@ -59,6 +61,27 @@ def test_real_pack_layout_and_offline_reuse(release, tmp_path, monkeypatch):
     (cache / "1.bin").write_bytes(bytes(5 * 284))
     with pytest.raises(ValueError, match="checksum"):
         preview.references(cache, [1], True)
+
+
+def test_replay_hands_off_all_six_arrays_in_requested_order(release, tmp_path, monkeypatch):
+    monkeypatch.setenv("REPLAY_DATA", str(tmp_path))
+    cache = tmp_path / "bones-review" / preview.VERSION
+    preview.references(cache, [0, 1], True)
+    monkeypatch.setattr(preview, "download", Mock(side_effect=AssertionError))
+    before = set(cache.iterdir())
+    with bones_files([1, 0]) as paths:
+        assert [Path(p).stem for p in paths] == ["packed-1", "packed-0"]
+        for path, frames in zip(paths, (slice(51, 56), slice(0, 51)), strict=True):
+            with np.load(path) as clip:
+                assert clip["joint_names"].tolist() == preview.JOINTS and clip["fps"].item() == 50
+                for key in preview.WIDTHS:
+                    np.testing.assert_array_equal(
+                        clip[key], np.load(release / "packed" / f"{key}.npy")[frames]
+                    )
+    assert set(cache.iterdir()) == before
+    (cache / "0.bin").write_bytes(b"bad")
+    with pytest.raises(SystemExit, match="checksum"), bones_files([0]):
+        pytest.fail("must not open replay with a corrupt cache")
 
 
 def test_both_trees_match_saved_indices_ranges_and_poses(saved_release, tmp_path, monkeypatch):

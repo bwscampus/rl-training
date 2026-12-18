@@ -225,9 +225,10 @@ the repos, dependencies and playback files first, then use `UV_OFFLINE=1`.
 
 **Browser.** When the viewer answers, the script opens `http://127.0.0.1:8080` in your
 default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.
-Pick a reference clip in the viewer's **Motion Clip** dropdown; the saved actor tracks it
-in simulation (the ghost is the reference). Upstream's viewer resets to a frame in the
-selected clip, so this is visual inspection, not a fixed-start benchmark. Pause, Step,
+Pick a reference clip in **Motion Clip**. The solid robot is controlled by the saved
+actor in simulation. The ghosts show the reference and SuperMimic's world-model prediction.
+Selecting a clip or pressing Reset Environment samples a frame in that clip. Automatic
+resets can sample any loaded clip. This is visual inspection, not a benchmark. Pause, Step,
 Reset Environment and speed are in the Controls panel. A "software WebGL" banner is
 harmless. **Ctrl-C** in the terminal stops the viewer.
 
@@ -241,9 +242,28 @@ or expands (except a leading `~/`), and unknown keys are ignored with a warning.
 the bucket download command receives `HF_TOKEN`; the viewer does not. `check` never
 contacts the bucket or installs the SDK.
 
-Use the PyTorch checkpoint for this: the ONNX export contains only one baked-in
-reference clip. Under the hood the script runs `infra/replay.py RUN --motion MOTION`
-in the pinned upstream environment.
+This uses the PyTorch checkpoint, not an ONNX export. Under the hood the script runs
+`infra/replay.py RUN --motion MOTION` in the pinned upstream environment.
+
+### Replay a controller on selected BONES-SEED clips
+
+With the replay environment, checkpoint and [reference cache](#review-saved-bones-seed-references-no-policy)
+already on this machine:
+
+```sh
+./infra/replay-bones.sh m0-full-20261214-1907 143 17 1856
+```
+
+Open `http://127.0.0.1:8080` yourself. The first argument is the local training run
+ID, its alias, or a run directory path (use `./` for a relative directory). The rest
+are 1–16 distinct **original packed indices** in dropdown order. Pass just one to
+keep every reset on that clip. This is the same upstream CPU viewer and sampled
+playback, not the raw pose preview or a training eligibility check.
+
+This offline shortcut uses exported `SUPERMIMIC_WS`, `REPLAY_DATA` and `REPLAY_PORT`
+or their usual defaults, not `.env`. It verifies the cached clips and passes temporary
+NPZs with all six arrays to mjlab, removing them after loading. If clips are missing,
+use `preview_bones.py fetch` below first.
 
 ## Evaluate M0 locally
 

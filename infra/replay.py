@@ -1,22 +1,49 @@
 """Play a local SuperMimic checkpoint on one simulated G1 with the upstream viewer."""
 
 import argparse
+import os
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from run_checkpoint import load_models, load_training_config, newest_checkpoint
+
+
+@contextmanager
+def bones_files(indices):
+    """Hand mjlab an ordered list of local clips, including the cached velocities."""
+    import numpy as np
+    from motion_library import FPS, JOINTS
+    from preview_bones import VERSION, reference_arrays
+
+    cache = Path(os.environ.get("REPLAY_DATA", Path.home() / "supermimic-data")) / "bones-review" / VERSION
+    try:
+        clips = reference_arrays(cache, indices, online=False)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot replay cached BONES-SEED clips: {error}") from None
+    with TemporaryDirectory(dir=cache) as tmp:
+        paths = []
+        for index, _, arrays in clips:
+            path = Path(tmp) / f"packed-{index}.npz"
+            np.savez(path, **arrays, joint_names=JOINTS, fps=FPS)
+            paths.append(str(path))
+        yield paths
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path, help="local run directory with args.txt and logs/")
-    p.add_argument("--motion", type=Path, required=True, help="packed motion directory or one clip .npz")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--motion", type=Path, help="packed motion directory or one clip .npz")
+    source.add_argument("--bones", type=int, nargs="+", help="cached BONES-SEED packed indices")
     p.add_argument("--device", default="cpu", help="CPU by default; use cuda:0 for a local NVIDIA GPU")
     p.add_argument("--port", type=int, default=8080, help="localhost port for the Viser viewer")
     args = p.parse_args()
     if not (args.run / "args.txt").is_file():
         p.error(f"no args.txt under {args.run}")
-    if not (args.motion.is_dir() and (args.motion / "motion_names.json").is_file()) and not (
-        args.motion.is_file() and args.motion.suffix == ".npz"
+    if args.motion and not (
+        (args.motion.is_dir() and (args.motion / "motion_names.json").is_file())
+        or (args.motion.is_file() and args.motion.suffix == ".npz")
     ):
         p.error(f"{args.motion} is not a packed motion directory or clip .npz")
     checkpoint = newest_checkpoint(args.run)
@@ -27,10 +54,12 @@ def main() -> None:
 
     cfg = load_training_config(args.run)
     motion_cfg = cfg.env.commands["motion"]
-    motion_cfg.motion_file = str(args.motion.resolve())
     motion_cfg.sampling_mode = "uniform"
     device = setup_device(args.device)
-    env = create_env(cfg.env, 1, device)
+    selection = bones_files(args.bones) if args.bones else nullcontext(str(args.motion.resolve()))
+    with selection as files:
+        motion_cfg.motion_file = files
+        env = create_env(cfg.env, 1, device)
     try:
         actor, wm = load_models(cfg.runner, env, checkpoint, device)
         motion = env.unwrapped.command_manager.get_term("motion").motion
@@ -48,7 +77,7 @@ def main() -> None:
                 task_specs=actor.task_specs,
                 viser_server=server,
             )
-            print(f"Loaded {len(motion.motion_names)} clip(s) from {args.motion}", flush=True)
+            print(f"Loaded {len(motion.motion_names)} clip(s) from {args.motion or args.bones}", flush=True)
             viewer.run()
         finally:
             server.stop()
