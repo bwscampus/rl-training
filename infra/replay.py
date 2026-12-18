@@ -24,10 +24,21 @@ def bones_files(indices):
     with TemporaryDirectory(dir=cache) as tmp:
         paths = []
         for index, _, arrays in clips:
-            path = Path(tmp) / f"packed-{index}.npz"
+            path = Path(tmp) / f"BONES-SEED v1 · {index}.npz"
             np.savez(path, **arrays, joint_names=JOINTS, fps=FPS)
             paths.append(str(path))
         yield paths
+
+
+def print_bones_frames(motion):
+    print("Resets sample a frame in the selected clip.")
+    print(
+        "For a specific start: Pause > select clip > Reset Environment > Commands > Motion > Frame > Start Here > Play"
+    )
+    start = 0
+    for name, end in zip(motion.motion_names, motion.motion_ends.tolist(), strict=True):
+        print(f"  {name}: Frame {start} (range {start}-{end - 1})", flush=True)
+        start = end
 
 
 def main() -> None:
@@ -52,6 +63,20 @@ def main() -> None:
     from supermimic.scripts.train_utils import create_env, setup_device
     from supermimic.scripts.viewers import SuperMimicViserViewer, create_wm_vis_model
 
+    class SelectedClipViewer(SuperMimicViserViewer):
+        """Use the dropdown's own sampler on startup and after mjlab's automatic resets too."""
+
+        def setup(self):
+            super().setup()
+            self.reset_environment()
+
+        def step_and_predict(self, *, force=False):
+            stepped = super().step_and_predict(force=force)
+            if stepped and self.env.unwrapped.reset_buf[0]:
+                with self._sim_lock:
+                    self._apply_selected_clip()
+            return stepped
+
     cfg = load_training_config(args.run)
     motion_cfg = cfg.env.commands["motion"]
     motion_cfg.sampling_mode = "uniform"
@@ -65,7 +90,7 @@ def main() -> None:
         motion = env.unwrapped.command_manager.get_term("motion").motion
         server = viser.ViserServer(host="127.0.0.1", port=args.port, label="SuperMimic")
         try:
-            viewer = SuperMimicViserViewer(
+            viewer = SelectedClipViewer(
                 env=env,
                 actor=actor,
                 dynamics=wm.dynamics,
@@ -78,6 +103,8 @@ def main() -> None:
                 viser_server=server,
             )
             print(f"Loaded {len(motion.motion_names)} clip(s) from {args.motion or args.bones}", flush=True)
+            if args.bones:
+                print_bones_frames(motion)
             viewer.run()
         finally:
             server.stop()

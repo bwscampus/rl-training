@@ -227,8 +227,9 @@ the repos, dependencies and playback files first, then use `UV_OFFLINE=1`.
 default browser (`REPLAY_OPEN_BROWSER=0` only prints the URL). It listens on loopback only.
 Pick a reference clip in **Motion Clip**. The solid robot is controlled by the saved
 actor in simulation. The ghosts show the reference and SuperMimic's world-model prediction.
-Selecting a clip or pressing Reset Environment samples a frame in that clip. Automatic
-resets can sample any loaded clip. This is visual inspection, not a benchmark. Pause, Step,
+The first clip is active at startup. Selecting a clip, pressing Reset Environment or
+reaching an automatic reset samples a frame in the selected clip. This is visual
+inspection, not a benchmark. Pause, Step,
 Reset Environment and speed are in the Controls panel. A "software WebGL" banner is
 harmless. **Ctrl-C** in the terminal stops the viewer.
 
@@ -256,14 +257,25 @@ already on this machine:
 
 Open `http://127.0.0.1:8080` yourself. The first argument is the local training run
 ID, its alias, or a run directory path (use `./` for a relative directory). The rest
-are 1–16 distinct **original packed indices** in dropdown order. Pass just one to
-keep every reset on that clip. This is the same upstream CPU viewer and sampled
+are 1–16 distinct **original packed indices** in dropdown order. For example,
+`BONES-SEED v1 · 1856` means original packed index 1856. This is the same upstream CPU viewer and sampled
 playback, not the raw pose preview or a training eligibility check.
+
+**To watch from the beginning:** click **Pause**, select the clip, then **Reset Environment**.
+In **Controls → Commands → Motion**, set **Frame** to the start printed in the
+terminal, click **Start Here**, then **Play**. The slider spans all loaded clips:
+for the order above use 0, 164 or 568 respectively. Reset Environment alone starts
+at a random frame. Keep the global scrubber within the selected clip's range:
+**Start Here** overrides the frame, not the dropdown selection. M0 can reset
+early for tracking errors or after its 500-step (10 s) episode limit. To continue
+inspecting a longer clip, repeat the steps with a later frame in the printed range.
 
 This offline shortcut uses exported `SUPERMIMIC_WS`, `REPLAY_DATA` and `REPLAY_PORT`
 or their usual defaults, not `.env`. It verifies the cached clips and passes temporary
-NPZs with all six arrays to mjlab, removing them after loading. If clips are missing,
-use `preview_bones.py fetch` below first.
+NPZs with all six arrays to mjlab, removing them after loading. All selected clips
+stay in RAM (about 0.85 MiB per minute of motion for M0's six arrays and velocity
+table, plus temporary copies during loading). They share one controller and simulation.
+If clips are missing, use `preview_bones.py fetch` below first.
 
 ## Evaluate M0 locally
 

@@ -18,6 +18,6 @@ case "$run" in
     ;;
 esac
 unset HF_TOKEN
-echo "Simulation: $run | packed clips: $*"
+echo "Simulation: $run | BONES-SEED v1 IDs: $*"
 exec "${SUPERMIMIC_WS:-$HOME/supermimic_ws}/supermimic/.venv/bin/python" -B \
   "$here/replay.py" "$run" --port "${REPLAY_PORT:-8080}" --bones "$@"

@@ -70,7 +70,7 @@ def test_replay_hands_off_all_six_arrays_in_requested_order(release, tmp_path, m
     monkeypatch.setattr(preview, "download", Mock(side_effect=AssertionError))
     before = set(cache.iterdir())
     with bones_files([1, 0]) as paths:
-        assert [Path(p).stem for p in paths] == ["packed-1", "packed-0"]
+        assert [Path(p).stem for p in paths] == ["BONES-SEED v1 · 1", "BONES-SEED v1 · 0"]
         for path, frames in zip(paths, (slice(51, 56), slice(0, 51)), strict=True):
             with np.load(path) as clip:
                 assert clip["joint_names"].tolist() == preview.JOINTS and clip["fps"].item() == 50

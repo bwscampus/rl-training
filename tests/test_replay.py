@@ -1,11 +1,69 @@
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
+import numpy as np
+import replay
+from replay import print_bones_frames
 from run_checkpoint import newest_checkpoint
 
 REPLAY = Path(__file__).resolve().parents[1] / "infra" / "replay.py"
+
+
+def test_viewer_reapplies_dropdown_on_start_and_auto_reset_only(tmp_path, monkeypatch):
+    (tmp_path / "args.txt").touch()
+    (tmp_path / "motion_names.json").touch()
+    monkeypatch.setattr(sys, "argv", ["replay.py", str(tmp_path), "--motion", str(tmp_path)])
+    monkeypatch.setattr(replay, "newest_checkpoint", lambda _: tmp_path)
+    monkeypatch.setattr(replay, "load_training_config", MagicMock())
+    monkeypatch.setattr(replay, "load_models", lambda *_: (MagicMock(), MagicMock()))
+    events = []
+
+    class Upstream:
+        def __init__(self, env, **kwargs):
+            self.env = env
+            self._sim_lock = nullcontext()
+
+        def setup(self):
+            events.append("setup")
+
+        def reset_environment(self):
+            events.append("reset")
+
+        def _apply_selected_clip(self):
+            events.append("select")
+
+        def step_and_predict(self, *, force):
+            return force
+
+        def run(self):
+            self.setup()
+            self.env.unwrapped.reset_buf = [False]
+            assert self.step_and_predict(force=True)
+            self.env.unwrapped.reset_buf = [True]
+            assert self.step_and_predict(force=True)
+            assert not self.step_and_predict()
+            assert self.step_and_predict(force=True)
+
+    monkeypatch.setitem(sys.modules, "viser", MagicMock())
+    monkeypatch.setitem(sys.modules, "supermimic.scripts.train_utils", MagicMock())
+    monkeypatch.setitem(sys.modules, "supermimic.scripts.viewers", MagicMock(SuperMimicViserViewer=Upstream))
+    replay.main()
+    assert events == ["setup", "reset", "select", "select"]
+
+
+def test_replay_reports_global_scrubber_offsets_in_loader_order(capsys):
+    motion = SimpleNamespace(motion_names=["second", "first", "third"], motion_ends=np.array([5, 56, 80]))
+    print_bones_frames(motion)
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "  second: Frame 0 (range 0-4)",
+        "  first: Frame 5 (range 5-55)",
+        "  third: Frame 56 (range 56-79)",
+    ]
 
 
 def test_cached_bones_launcher_selects_controller_and_clips(tmp_path):
@@ -28,7 +86,7 @@ def test_cached_bones_launcher_selects_controller_and_clips(tmp_path):
         args = subprocess.check_output(
             [REPLAY.with_name("replay-bones.sh"), run, "143", "17"], text=True, env=env
         ).splitlines()
-        assert args[0] == f"Simulation: {expected} | packed clips: 143 17"
+        assert args[0] == f"Simulation: {expected} | BONES-SEED v1 IDs: 143 17"
         assert args[1:] == ["-B", str(REPLAY), str(expected), "--port", "8123", "--bones", "143", "17"]
 
 
